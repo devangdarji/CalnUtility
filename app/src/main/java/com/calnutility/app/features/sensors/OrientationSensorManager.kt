@@ -14,7 +14,9 @@ import androidx.compose.runtime.State
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.ui.platform.LocalContext
-import kotlin.math.abs
+import kotlin.math.atan2
+import kotlin.math.cos
+import kotlin.math.sin
 import kotlin.math.sqrt
 
 data class OrientationState(
@@ -44,16 +46,13 @@ fun rememberOrientationState(): State<OrientationState> {
         val lastMagnet = FloatArray(3)
         var hasAccel = false
         var hasMagnet = false
-        var smoothedAzimuth = 0f
+
+        // Circular vector smoothing (sin/cos) avoids 359° -> 0° wraparound glitches
+        var smoothSin = 0.0
+        var smoothCos = 1.0
+        var initializedAzimuth = false
         var smoothedPitch = 0f
         var smoothedRoll = 0f
-
-        fun lowPassAngle(current: Float, target: Float, alpha: Float = 0.2f): Float {
-            var diff = target - current
-            while (diff < -180f) diff += 360f
-            while (diff > 180f) diff -= 360f
-            return ((current + alpha * diff) + 360f) % 360f
-        }
 
         fun updateFromMatrix() {
             @Suppress("DEPRECATION")
@@ -80,20 +79,26 @@ fun rememberOrientationState(): State<OrientationState> {
             }
 
             SensorManager.getOrientation(adjustedMatrix, orientationAngles)
-            val rawAzimuth = ((Math.toDegrees(orientationAngles[0].toDouble()).toFloat()) + 360f) % 360f
+            val azimuthRad = orientationAngles[0].toDouble()
+            val alpha = 0.18
+            if (!initializedAzimuth) {
+                smoothSin = sin(azimuthRad)
+                smoothCos = cos(azimuthRad)
+                initializedAzimuth = true
+            } else {
+                smoothSin += alpha * (sin(azimuthRad) - smoothSin)
+                smoothCos += alpha * (cos(azimuthRad) - smoothCos)
+            }
+
+            val smoothAzimuthDeg = ((Math.toDegrees(atan2(smoothSin, smoothCos)).toFloat()) + 360f) % 360f
             val rawPitch = Math.toDegrees(orientationAngles[1].toDouble()).toFloat()
             val rawRoll = Math.toDegrees(orientationAngles[2].toDouble()).toFloat()
 
-            smoothedAzimuth = if (abs(rawAzimuth - smoothedAzimuth) > 180f) {
-                lowPassAngle(smoothedAzimuth, rawAzimuth, 0.25f)
-            } else {
-                lowPassAngle(smoothedAzimuth, rawAzimuth, 0.25f)
-            }
-            smoothedPitch += 0.2f * (rawPitch - smoothedPitch)
-            smoothedRoll += 0.2f * (rawRoll - smoothedRoll)
+            smoothedPitch += 0.22f * (rawPitch - smoothedPitch)
+            smoothedRoll += 0.22f * (rawRoll - smoothedRoll)
 
             state.value = state.value.copy(
-                azimuthDegrees = smoothedAzimuth,
+                azimuthDegrees = smoothAzimuthDeg,
                 pitchDegrees = smoothedPitch,
                 rollDegrees = smoothedRoll
             )
@@ -134,17 +139,17 @@ fun rememberOrientationState(): State<OrientationState> {
             }
 
             override fun onAccuracyChanged(sensor: Sensor, accuracy: Int) {
-                if (sensor.type == Sensor.TYPE_MAGNETIC_FIELD) {
+                if (sensor.type == Sensor.TYPE_MAGNETIC_FIELD || sensor.type == Sensor.TYPE_ROTATION_VECTOR) {
                     state.value = state.value.copy(accuracy = accuracy)
                 }
             }
         }
 
         if (rotationSensor != null) {
-            sensorManager.registerListener(listener, rotationSensor, SensorManager.SENSOR_DELAY_UI)
+            sensorManager.registerListener(listener, rotationSensor, SensorManager.SENSOR_DELAY_GAME)
         } else if (accelSensor != null && magnetSensor != null) {
-            sensorManager.registerListener(listener, accelSensor, SensorManager.SENSOR_DELAY_UI)
-            sensorManager.registerListener(listener, magnetSensor, SensorManager.SENSOR_DELAY_UI)
+            sensorManager.registerListener(listener, accelSensor, SensorManager.SENSOR_DELAY_GAME)
+            sensorManager.registerListener(listener, magnetSensor, SensorManager.SENSOR_DELAY_GAME)
         } else {
             state.value = state.value.copy(hasRotationSensor = false)
         }
@@ -170,4 +175,18 @@ fun cardinalLabel(azimuth: Float): String = when (azimuth) {
     in 247.5f..<292.5f -> "W"
     in 292.5f..<337.5f -> "NW"
     else -> "N"
+}
+
+/**
+ * Returns the aligned cardinal direction name ("N", "E", "S", "W") if within [toleranceDeg], or null.
+ */
+fun alignedCardinal(azimuth: Float, toleranceDeg: Float = 1.5f): String? {
+    val normalized = ((azimuth % 360f) + 360f) % 360f
+    return when {
+        normalized <= toleranceDeg || normalized >= 360f - toleranceDeg -> "N"
+        kotlin.math.abs(normalized - 90f) <= toleranceDeg -> "E"
+        kotlin.math.abs(normalized - 180f) <= toleranceDeg -> "S"
+        kotlin.math.abs(normalized - 270f) <= toleranceDeg -> "W"
+        else -> null
+    }
 }

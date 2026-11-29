@@ -31,10 +31,19 @@ enum class PermissionCategory(val label: String) {
     OTHER("Other")
 }
 
+enum class PermissionRisk(val label: String, val weight: Int) {
+    HIGH("High", 3),
+    MEDIUM("Medium", 2),
+    NORMAL("Normal", 0)
+}
+
 data class AppPermissionItem(
     val name: String,
+    val friendlyTitle: String,
+    val description: String,
     val granted: Boolean,
-    val category: PermissionCategory
+    val category: PermissionCategory,
+    val risk: PermissionRisk
 )
 
 data class AppPrivacyInfo(
@@ -46,10 +55,18 @@ data class AppPrivacyInfo(
     val icon: Drawable?,
     val permissions: List<AppPermissionItem>,
     val categoriesGranted: Set<PermissionCategory>,
+    val riskScore: Int,
     val lastUsedMillis: Long?,
     val wifiBytes30d: Long?,
     val mobileBytes30d: Long?
-)
+) {
+    val riskLabel: String
+        get() = when {
+            riskScore >= 8 -> "High Risk"
+            riskScore >= 3 -> "Moderate"
+            else -> "Low"
+        }
+}
 
 object PermissionDashboardRepository {
 
@@ -106,15 +123,23 @@ object PermissionDashboardRepository {
             val requested = pkgInfo.requestedPermissions.orEmpty()
             val flags = pkgInfo.requestedPermissionsFlags ?: IntArray(0)
             val perms = requested.mapIndexed { index, perm ->
+                val shortName = perm.substringAfterLast('.')
                 val granted = index < flags.size &&
                     (flags[index] and PackageInfo.REQUESTED_PERMISSION_GRANTED) != 0
+                val category = categorizePermission(perm)
+                val risk = assessRisk(shortName)
                 AppPermissionItem(
-                    name = perm.substringAfterLast('.'),
+                    name = shortName,
+                    friendlyTitle = friendlyTitle(shortName),
+                    description = describePermission(shortName),
                     granted = granted,
-                    category = categorizePermission(perm)
+                    category = category,
+                    risk = risk
                 )
             }
-            val grantedCategories = perms.filter { it.granted }.map { it.category }.toSet()
+            val grantedPerms = perms.filter { it.granted }
+            val grantedCategories = grantedPerms.map { it.category }.toSet()
+            val riskScore = grantedPerms.sumOf { it.risk.weight }
             val lastUsed = lastUsedMap[pkgInfo.packageName]?.takeIf { it > 0L }
 
             AppPrivacyInfo(
@@ -126,6 +151,7 @@ object PermissionDashboardRepository {
                 icon = icon,
                 permissions = perms,
                 categoriesGranted = grantedCategories,
+                riskScore = riskScore,
                 lastUsedMillis = lastUsed,
                 wifiBytes30d = if (usageGranted) wifiMap[appInfo.uid] ?: 0L else null,
                 mobileBytes30d = if (usageGranted) mobileMap[appInfo.uid] ?: 0L else null
@@ -161,14 +187,147 @@ object PermissionDashboardRepository {
         permission.contains("CAMERA") -> PermissionCategory.CAMERA
         permission.contains("RECORD_AUDIO") -> PermissionCategory.MICROPHONE
         permission.contains("SENSOR") ||
-            permission.contains("ACTIVITY_RECOGNITION") -> PermissionCategory.SENSORS
+            permission.contains("ACTIVITY_RECOGNITION") ||
+            permission.contains("BIOMETRIC") -> PermissionCategory.SENSORS
         permission.contains("CONTACT") ||
             permission.contains("CALL") ||
-            permission.contains("SMS") -> PermissionCategory.CONTACTS_PHONE
+            permission.contains("SMS") ||
+            permission.contains("PHONE_STATE") -> PermissionCategory.CONTACTS_PHONE
         permission.contains("STORAGE") ||
             permission.contains("READ_MEDIA") -> PermissionCategory.STORAGE
         else -> PermissionCategory.OTHER
     }
+
+    private fun assessRisk(shortName: String): PermissionRisk = when (shortName) {
+        "ACCESS_FINE_LOCATION",
+        "ACCESS_BACKGROUND_LOCATION",
+        "CAMERA",
+        "RECORD_AUDIO",
+        "READ_CONTACTS",
+        "WRITE_CONTACTS",
+        "READ_CALL_LOG",
+        "READ_SMS",
+        "SEND_SMS",
+        "BODY_SENSORS",
+        "BODY_SENSORS_BACKGROUND",
+        "MANAGE_EXTERNAL_STORAGE",
+        "SYSTEM_ALERT_WINDOW",
+        "REQUEST_INSTALL_PACKAGES",
+        "QUERY_ALL_PACKAGES" -> PermissionRisk.HIGH
+
+        "INTERNET",
+        "ACCESS_COARSE_LOCATION",
+        "ACTIVITY_RECOGNITION",
+        "READ_PHONE_STATE",
+        "READ_EXTERNAL_STORAGE",
+        "WRITE_EXTERNAL_STORAGE",
+        "READ_MEDIA_IMAGES",
+        "READ_MEDIA_VIDEO",
+        "READ_MEDIA_AUDIO",
+        "BLUETOOTH_CONNECT",
+        "BLUETOOTH_SCAN",
+        "PACKAGE_USAGE_STATS" -> PermissionRisk.MEDIUM
+
+        else -> PermissionRisk.NORMAL
+    }
+
+    private fun friendlyTitle(shortName: String): String {
+        return permissionTitles[shortName] ?: shortName
+            .lowercase(Locale.US)
+            .split('_')
+            .joinToString(" ") { word -> word.replaceFirstChar { it.uppercase() } }
+    }
+
+    private fun describePermission(shortName: String): String {
+        return permissionDescriptions[shortName]
+            ?: "System or app-declared permission ($shortName)."
+    }
+
+    private val permissionTitles = mapOf(
+        "INTERNET" to "Full Internet Access",
+        "ACCESS_NETWORK_STATE" to "View Network Connections",
+        "ACCESS_WIFI_STATE" to "View Wi-Fi Connections",
+        "CHANGE_WIFI_STATE" to "Connect/Disconnect Wi-Fi",
+        "ACCESS_FINE_LOCATION" to "Precise Location (GPS)",
+        "ACCESS_COARSE_LOCATION" to "Approximate Location",
+        "ACCESS_BACKGROUND_LOCATION" to "Background Location",
+        "CAMERA" to "Camera Access",
+        "RECORD_AUDIO" to "Microphone / Record Audio",
+        "BODY_SENSORS" to "Body Sensors",
+        "BODY_SENSORS_BACKGROUND" to "Background Body Sensors",
+        "ACTIVITY_RECOGNITION" to "Physical Activity Detection",
+        "HIGH_SAMPLING_RATE_SENSORS" to "High-Rate Motion Sensors",
+        "READ_CONTACTS" to "Read Contacts",
+        "WRITE_CONTACTS" to "Modify Contacts",
+        "READ_CALL_LOG" to "Read Call History",
+        "READ_SMS" to "Read Text Messages (SMS)",
+        "SEND_SMS" to "Send Text Messages (SMS)",
+        "READ_PHONE_STATE" to "Read Phone Status & Identity",
+        "CALL_PHONE" to "Make Phone Calls",
+        "READ_EXTERNAL_STORAGE" to "Read Shared Storage",
+        "WRITE_EXTERNAL_STORAGE" to "Write Shared Storage",
+        "MANAGE_EXTERNAL_STORAGE" to "All Files Access",
+        "READ_MEDIA_IMAGES" to "Read Photos & Images",
+        "READ_MEDIA_VIDEO" to "Read Videos",
+        "READ_MEDIA_AUDIO" to "Read Music & Audio",
+        "POST_NOTIFICATIONS" to "Show Notifications",
+        "BLUETOOTH_CONNECT" to "Connect to Bluetooth Devices",
+        "BLUETOOTH_SCAN" to "Discover Nearby Bluetooth",
+        "USE_BIOMETRIC" to "Biometric Authentication",
+        "USE_FINGERPRINT" to "Fingerprint Hardware",
+        "SYSTEM_ALERT_WINDOW" to "Display Over Other Apps",
+        "REQUEST_INSTALL_PACKAGES" to "Install Other Apps",
+        "QUERY_ALL_PACKAGES" to "See All Installed Apps",
+        "PACKAGE_USAGE_STATS" to "App Usage & Data Stats",
+        "FOREGROUND_SERVICE" to "Run Foreground Services",
+        "WAKE_LOCK" to "Prevent Phone from Sleeping",
+        "VIBRATE" to "Control Vibration",
+        "RECEIVE_BOOT_COMPLETED" to "Run at Device Startup",
+        "SCHEDULE_EXACT_ALARM" to "Schedule Exact Alarms"
+    )
+
+    private val permissionDescriptions = mapOf(
+        "INTERNET" to "Allows the app to open network sockets and send or receive data over the internet.",
+        "ACCESS_NETWORK_STATE" to "Lets the app check whether Wi-Fi or mobile data is connected.",
+        "ACCESS_WIFI_STATE" to "Lets the app see information about Wi-Fi networks and connected SSIDs.",
+        "CHANGE_WIFI_STATE" to "Allows turning Wi-Fi on/off or switching connected Wi-Fi access points.",
+        "ACCESS_FINE_LOCATION" to "Reads your exact GPS coordinates (within a few meters).",
+        "ACCESS_COARSE_LOCATION" to "Reads your approximate city/neighborhood location via cell/Wi-Fi.",
+        "ACCESS_BACKGROUND_LOCATION" to "Allows tracking your location even when the app is closed or not in use.",
+        "CAMERA" to "Allows taking photos and recording video using the device camera.",
+        "RECORD_AUDIO" to "Allows capturing audio from the microphone at any time while active.",
+        "BODY_SENSORS" to "Reads biometric/health sensors such as heart rate or skin temperature.",
+        "BODY_SENSORS_BACKGROUND" to "Reads body sensors continuously in the background.",
+        "ACTIVITY_RECOGNITION" to "Detects whether you are walking, running, cycling, or driving.",
+        "HIGH_SAMPLING_RATE_SENSORS" to "Reads accelerometer/gyroscope at >200Hz (can infer fine motion).",
+        "READ_CONTACTS" to "Allows reading names, phone numbers, and emails from your contacts.",
+        "WRITE_CONTACTS" to "Allows adding, editing, or deleting entries in your contacts.",
+        "READ_CALL_LOG" to "Reads your incoming, outgoing, and missed call history.",
+        "READ_SMS" to "Reads your SMS text messages (including OTPs if granted).",
+        "SEND_SMS" to "Can send SMS messages, which may incur carrier charges.",
+        "READ_PHONE_STATE" to "Reads cellular network info, SIM state, and ongoing call state.",
+        "CALL_PHONE" to "Allows initiating phone calls without going through the dialer.",
+        "READ_EXTERNAL_STORAGE" to "Reads files, downloads, and media from shared storage.",
+        "WRITE_EXTERNAL_STORAGE" to "Creates, modifies, or deletes files in shared storage.",
+        "MANAGE_EXTERNAL_STORAGE" to "Broad access to read and modify almost all files on your device.",
+        "READ_MEDIA_IMAGES" to "Accesses photos and images stored on your device.",
+        "READ_MEDIA_VIDEO" to "Accesses video files stored on your device.",
+        "READ_MEDIA_AUDIO" to "Accesses music and audio recordings stored on your device.",
+        "POST_NOTIFICATIONS" to "Allows posting alerts and notifications in your status bar.",
+        "BLUETOOTH_CONNECT" to "Allows pairing and communicating with already-paired Bluetooth devices.",
+        "BLUETOOTH_SCAN" to "Scans for nearby Bluetooth devices (can also be used for proximity).",
+        "USE_BIOMETRIC" to "Lets the app prompt for fingerprint or face unlock.",
+        "USE_FINGERPRINT" to "Legacy permission to use the fingerprint sensor for authentication.",
+        "SYSTEM_ALERT_WINDOW" to "Can draw floating overlays on top of other apps.",
+        "REQUEST_INSTALL_PACKAGES" to "Can prompt you to install APK packages from outside Play Store.",
+        "QUERY_ALL_PACKAGES" to "Can list every app installed on your phone.",
+        "PACKAGE_USAGE_STATS" to "Reads which apps you used recently and how long you used them.",
+        "FOREGROUND_SERVICE" to "Allows running persistent background tasks with a status notification.",
+        "WAKE_LOCK" to "Keeps the CPU or screen awake when performing background work.",
+        "VIBRATE" to "Controls the device vibration motor for haptics or alerts.",
+        "RECEIVE_BOOT_COMPLETED" to "Automatically starts background tasks right after the phone boots.",
+        "SCHEDULE_EXACT_ALARM" to "Schedules timers or reminders to fire at an exact wall-clock time."
+    )
 
     fun formatLastUsed(millis: Long?): String {
         if (millis == null || millis <= 0L) return "No recent activity"

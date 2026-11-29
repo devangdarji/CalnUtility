@@ -1,8 +1,10 @@
 package com.calnutility.app.features.calculator
 
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -63,7 +65,7 @@ data class CalcHistoryItem(
     val result: String
 )
 
-@OptIn(ExperimentalMaterial3Api::class)
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalFoundationApi::class)
 @Composable
 fun CalculatorScreen(
     radianMode: Boolean,
@@ -189,35 +191,59 @@ fun CalculatorScreen(
 
             Spacer(Modifier.height(10.dp))
 
-            // Scientific toggle row
+            // Scientific toggle + ANS + Backspace row
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                FilledTonalButton(
-                    onClick = { showScientific = !showScientific },
-                    contentPadding = PaddingValues(horizontal = 14.dp, vertical = 6.dp)
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Icon(
-                        imageVector = if (showScientific) Icons.Default.ExpandLess else Icons.Default.ExpandMore,
-                        contentDescription = null,
-                        modifier = Modifier.size(18.dp)
-                    )
-                    Spacer(Modifier.size(6.dp))
-                    Text(if (showScientific) "Hide Scientific" else "Scientific")
+                    FilledTonalButton(
+                        onClick = { showScientific = !showScientific },
+                        contentPadding = PaddingValues(horizontal = 14.dp, vertical = 6.dp)
+                    ) {
+                        Icon(
+                            imageVector = if (showScientific) Icons.Default.ExpandLess else Icons.Default.ExpandMore,
+                            contentDescription = null,
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Spacer(Modifier.size(6.dp))
+                        Text(if (showScientific) "Hide Sci" else "Scientific")
+                    }
+
+                    if (history.isNotEmpty()) {
+                        FilterChip(
+                            selected = false,
+                            onClick = { appendToken(history.first().result) },
+                            label = { Text("ANS") }
+                        )
+                    }
                 }
 
-                IconButton(
-                    onClick = {
-                        buzz()
-                        if (expression.isNotEmpty()) {
-                            expression = expression.dropLast(1)
-                            errorText = null
-                        }
-                    }
+                Box(
+                    modifier = Modifier
+                        .size(44.dp)
+                        .clip(CircleShape)
+                        .combinedClickable(
+                            onClick = {
+                                buzz()
+                                if (expression.isNotEmpty()) {
+                                    expression = expression.dropLast(1)
+                                    errorText = null
+                                }
+                            },
+                            onLongClick = {
+                                buzz()
+                                expression = ""
+                                errorText = null
+                            }
+                        ),
+                    contentAlignment = Alignment.Center
                 ) {
-                    Icon(Icons.AutoMirrored.Filled.Backspace, contentDescription = "Backspace")
+                    Icon(Icons.AutoMirrored.Filled.Backspace, contentDescription = "Backspace (hold to clear)")
                 }
             }
 

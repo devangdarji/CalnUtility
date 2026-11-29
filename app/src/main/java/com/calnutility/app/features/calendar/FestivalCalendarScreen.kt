@@ -1,5 +1,6 @@
 package com.calnutility.app.features.calendar
 
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
@@ -22,6 +23,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowLeft
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
+import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Menu
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Today
@@ -66,6 +68,7 @@ fun FestivalCalendarScreen(onOpenDrawer: () -> Unit) {
     var selectedDate by remember { mutableStateOf<LocalDate?>(null) }
     var selectedCategory by remember { mutableStateOf<FestivalCategory?>(null) }
     var searchQuery by remember { mutableStateOf("") }
+    var showSearchBar by remember { mutableStateOf(false) }
 
     val eventsByDate = remember(allEvents, selectedCategory) {
         allEvents
@@ -99,6 +102,15 @@ fun FestivalCalendarScreen(onOpenDrawer: () -> Unit) {
                 },
                 actions = {
                     IconButton(onClick = {
+                        showSearchBar = !showSearchBar
+                        if (!showSearchBar) searchQuery = ""
+                    }) {
+                        Icon(
+                            if (showSearchBar) Icons.Default.Close else Icons.Default.Search,
+                            contentDescription = "Search"
+                        )
+                    }
+                    IconButton(onClick = {
                         currentMonth = YearMonth.now()
                         selectedDate = null
                     }) {
@@ -113,16 +125,18 @@ fun FestivalCalendarScreen(onOpenDrawer: () -> Unit) {
                 .fillMaxSize()
                 .padding(innerPadding)
                 .padding(horizontal = 16.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp)
+            verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
-            OutlinedTextField(
-                value = searchQuery,
-                onValueChange = { searchQuery = it },
-                leadingIcon = { Icon(Icons.Default.Search, contentDescription = null) },
-                label = { Text("Search festivals or days (2025–2030)") },
-                singleLine = true,
-                modifier = Modifier.fillMaxWidth()
-            )
+            AnimatedVisibility(visible = showSearchBar) {
+                OutlinedTextField(
+                    value = searchQuery,
+                    onValueChange = { searchQuery = it },
+                    leadingIcon = { Icon(Icons.Default.Search, contentDescription = null) },
+                    label = { Text("Search festivals or days (2025–2030)") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
+            }
 
             Row(
                 modifier = Modifier
@@ -328,13 +342,18 @@ private fun MonthGridCard(
                                         fontWeight = if (dayEvents.isNotEmpty() || isToday) FontWeight.Bold else FontWeight.Normal
                                     )
                                     if (dayEvents.isNotEmpty()) {
+                                        val dotColor = when (dayEvents.first().category) {
+                                            FestivalCategory.HINDU -> Color(0xFFE65100)
+                                            FestivalCategory.INDIAN -> Color(0xFF1565C0)
+                                            FestivalCategory.WORLD -> Color(0xFF2E7D32)
+                                        }
                                         Box(
                                             modifier = Modifier
                                                 .size(5.dp)
                                                 .clip(CircleShape)
                                                 .background(
                                                     if (isSelected) MaterialTheme.colorScheme.onPrimary
-                                                    else MaterialTheme.colorScheme.primary
+                                                    else dotColor
                                                 )
                                         )
                                     }
