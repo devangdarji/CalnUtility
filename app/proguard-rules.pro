@@ -1,0 +1,3 @@
+-keepattributes *Annotation*
+-keepclassmembers class * extends kotlinx.serialization.KSerializer { *; }
+-keep,includedescriptorclasses class com.calnutility.app.features.calendar.** { *; }
