@@ -1,5 +1,7 @@
 package com.calnutility.app.features.settings
 
+import android.content.Intent
+import android.net.Uri
 import android.os.Build
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -14,12 +16,15 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.OpenInNew
 import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.Code
 import androidx.compose.material.icons.filled.Menu
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
@@ -46,10 +51,12 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.calnutility.app.BuildConfig
 import kotlinx.coroutines.delay
 import com.calnutility.app.core.data.CalcButtonShape
 import com.calnutility.app.core.data.UserSettings
@@ -258,6 +265,63 @@ fun SettingsScreen(
                 }
             }
 
+            val context = LocalContext.current
+            Text("About & Open Source", style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.primary)
+            Card(
+                shape = RoundedCornerShape(18.dp),
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clickable {
+                        haptics.tap()
+                        val intent = Intent(
+                            Intent.ACTION_VIEW,
+                            Uri.parse("https://github.com/devangdarji/CalnUtility")
+                        ).apply { addFlags(Intent.FLAG_ACTIVITY_NEW_TASK) }
+                        runCatching { context.startActivity(intent) }
+                    }
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(16.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.Code,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.size(28.dp)
+                    )
+                    Spacer(Modifier.width(14.dp))
+                    Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                        Text(
+                            text = "CalnUtility v${BuildConfig.VERSION_NAME}",
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.Bold
+                        )
+                        Text(
+                            text = "https://github.com/devangdarji/CalnUtility",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.primary,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        Text(
+                            text = "Version Code ${BuildConfig.VERSION_CODE} • Tap to view repository & releases",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                    Icon(
+                        imageVector = Icons.AutoMirrored.Filled.OpenInNew,
+                        contentDescription = "Open GitHub repository",
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.size(18.dp)
+                    )
+                }
+            }
+
             LightweightEmojiFooter()
         }
     }
@@ -267,9 +331,18 @@ fun SettingsScreen(
 private fun LightweightEmojiFooter() {
     val sets = remember {
         listOf(
+            listOf("😍", "🔥", "🥳"),
+            listOf("😎", "🤩", "💯"),
+            listOf("😂", "🤯", "👏"),
+            listOf("🙌", "🫶", "💖"),
+            listOf("🥹", "🫡", "✨"),
             listOf("🧮", "🧭", "📅"),
             listOf("🔒", "⏱️", "🔗"),
-            listOf("✨", "🛠️", "📱")
+            listOf("🚀", "⚡", "🎯"),
+            listOf("🌟", "🎉", "🌈"),
+            listOf("🛠️", "📱", "☕"),
+            listOf("🎧", "💡", "💎"),
+            listOf("👍", "✌️", "🤙")
         )
     }
     var setIdx by remember { mutableIntStateOf(0) }
@@ -279,11 +352,11 @@ private fun LightweightEmojiFooter() {
         while (true) {
             for (count in 1..3) {
                 visibleCount = count
-                delay(420)
+                delay(380)
             }
-            delay(650)
+            delay(620)
             visibleCount = 0
-            delay(300)
+            delay(260)
             setIdx = (setIdx + 1) % sets.size
         }
     }
@@ -299,10 +372,10 @@ private fun LightweightEmojiFooter() {
     ) {
         Text(
             text = currentText.ifEmpty { " " },
-            fontSize = 22.sp
+            fontSize = 24.sp
         )
         Text(
-            text = "Built by Dev with ❤️",
+            text = "Built by Dev with ❤️ • v${BuildConfig.VERSION_NAME}",
             style = MaterialTheme.typography.bodyMedium,
             fontWeight = FontWeight.Medium,
             color = MaterialTheme.colorScheme.onSurfaceVariant

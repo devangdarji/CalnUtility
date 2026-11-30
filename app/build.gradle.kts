@@ -10,11 +10,14 @@ android {
     compileSdk = 35
 
     defaultConfig {
+        val cliVersionName = project.findProperty("versionName")?.toString()?.takeIf { it.isNotBlank() }
+        val cliVersionCode = project.findProperty("versionCode")?.toString()?.toIntOrNull()
+
         applicationId = "com.calnutility.app"
         minSdk = 24
         targetSdk = 35
-        versionCode = 1
-        versionName = "1.0.0"
+        versionCode = cliVersionCode ?: 4
+        versionName = cliVersionName ?: "1.4.0"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         vectorDrawables {

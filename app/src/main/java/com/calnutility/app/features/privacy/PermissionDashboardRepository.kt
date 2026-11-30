@@ -554,13 +554,13 @@ object PermissionDashboardRepository {
 
     fun formatDateTime(millis: Long?): String {
         if (millis == null || millis <= 0L) return "—"
-        val sdf = SimpleDateFormat("dd MMM yyyy, hh:mm a", Locale.getDefault())
+        val sdf = SimpleDateFormat("dd-MM-yyyy, hh:mm a", Locale.getDefault())
         return sdf.format(Date(millis))
     }
 
     fun formatLastUsed(millis: Long?): String {
         if (millis == null || millis <= 0L) return "No recent activity"
-        val sdf = SimpleDateFormat("dd MMM, hh:mm a", Locale.getDefault())
+        val sdf = SimpleDateFormat("dd-MM-yyyy, hh:mm a", Locale.getDefault())
         return sdf.format(Date(millis))
     }
 

@@ -649,7 +649,7 @@ private fun TimeZoneConverterContent() {
         Instant.now().plusSeconds((offsetMinutes.roundToInt() * 60).toLong())
     }
     val timeFormatter = remember { DateTimeFormatter.ofPattern("hh:mm a") }
-    val dateFormatter = remember { DateTimeFormatter.ofPattern("EEE, dd MMM") }
+    val dateFormatter = remember { DateTimeFormatter.ofPattern("EEE, dd-MM-yyyy") }
 
     val fromZone = worldZones[fromZoneIdx]
     val toZone = worldZones[toZoneIdx]

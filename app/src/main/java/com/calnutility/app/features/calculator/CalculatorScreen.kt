@@ -224,15 +224,15 @@ fun CalculatorScreen(
                 .fillMaxSize()
                 .padding(innerPadding)
         ) {
-            // Snug Display + Upper Scientific Tray (zero dead gap above or below numbers!)
+            // Previous fixed-proportion upper area (0.34f) so keypad never resizes, with bigger input font
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
+                    .weight(0.34f)
                     .clip(RoundedCornerShape(bottomStart = 28.dp, bottomEnd = 28.dp))
                     .background(displayBg)
-                    .animateContentSize()
                     .padding(horizontal = 18.dp, vertical = 10.dp),
-                verticalArrangement = Arrangement.spacedBy(6.dp)
+                verticalArrangement = Arrangement.SpaceBetween
             ) {
                 // Upper Scientific Drawer (slides down from TopAppBar)
                 AnimatedVisibility(
@@ -306,23 +306,24 @@ fun CalculatorScreen(
                     }
                 }
 
-                // Tight Expression & Live Result (no dead top/bottom space)
+                // Expression & Result with larger readable writing font
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(horizontal = 2.dp),
-                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                        .weight(1f)
+                        .padding(horizontal = 4.dp),
+                    verticalArrangement = Arrangement.Center,
                     horizontalAlignment = Alignment.End
                 ) {
                     InterceptPlatformTextInput(
                         interceptor = { _, _ -> awaitCancellation() }
                     ) {
                         val exprFontSize = when {
-                            showScientific && expression.length > 14 -> 26.sp
+                            showScientific && expression.length > 14 -> 28.sp
                             showScientific -> 36.sp
-                            expression.length > 16 -> 34.sp
-                            expression.length > 11 -> 44.sp
-                            else -> 54.sp
+                            expression.length > 15 -> 40.sp
+                            expression.length > 10 -> 50.sp
+                            else -> 60.sp
                         }
                         BasicTextField(
                             state = textState,
@@ -358,9 +359,11 @@ fun CalculatorScreen(
                         )
                     }
 
+                    Spacer(Modifier.height(4.dp))
+
                     Text(
-                        text = (errorText ?: livePreview).ifEmpty { " " },
-                        style = if (showScientific) MaterialTheme.typography.titleLarge else MaterialTheme.typography.headlineMedium,
+                        text = errorText ?: livePreview,
+                        style = if (showScientific) MaterialTheme.typography.titleLarge else MaterialTheme.typography.headlineMedium.copy(fontSize = 32.sp),
                         color = if (errorText != null) MaterialTheme.colorScheme.error
                         else MaterialTheme.colorScheme.primary,
                         maxLines = 1,
@@ -369,11 +372,11 @@ fun CalculatorScreen(
                 }
             }
 
-            // Keypad expands cleanly to fill all remaining screen height!
+            // Fixed 66% Keypad Area
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .weight(1f)
+                    .weight(0.66f)
                     .padding(horizontal = 10.dp, vertical = 10.dp),
                 verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {

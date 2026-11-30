@@ -6,12 +6,14 @@ import android.os.Build
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.aspectRatio
@@ -23,6 +25,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.rememberScrollState
@@ -47,8 +50,8 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.FilterChip
+import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.FloatingActionButton
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -66,6 +69,7 @@ import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.material3.rememberTimePickerState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -93,6 +97,37 @@ import java.util.Locale
 
 private val BaseYearMonth = YearMonth.of(2025, 1)
 private const val TotalMonths = 72 // Jan 2025 – Dec 2030
+private val DateFmtDdMmYyyy = DateTimeFormatter.ofPattern("dd-MM-yyyy")
+private val DayCardDateFmt = DateTimeFormatter.ofPattern("EEE, dd-MM-yyyy")
+
+private enum class MonthEventFilter { ALL, FESTIVALS, REMEMBER }
+
+private sealed interface MonthListEntry {
+    val key: String
+    val pinned: Boolean
+    val sortDate: LocalDate
+    val kindOrder: Int
+    val title: String
+
+    data class FestivalEntry(val event: FestivalEvent) : MonthListEntry {
+        override val key: String = "fest_${event.date}_${event.title}"
+        override val pinned: Boolean = false
+        override val sortDate: LocalDate = event.date
+        override val kindOrder: Int = 1
+        override val title: String = event.title
+    }
+
+    data class RememberEntry(
+        val item: RememberItem,
+        val monthOccurrenceDate: LocalDate
+    ) : MonthListEntry {
+        override val key: String = "rem_${item.id}"
+        override val pinned: Boolean = item.pinned
+        override val sortDate: LocalDate = monthOccurrenceDate
+        override val kindOrder: Int = 0
+        override val title: String = item.title
+    }
+}
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -113,15 +148,16 @@ fun FestivalCalendarScreen(
         diff.coerceIn(0, TotalMonths - 1)
     }
     val pagerState = rememberPagerState(initialPage = initialPage, pageCount = { TotalMonths })
+    val listState = rememberLazyListState()
     val currentMonth = remember(pagerState.currentPage) {
         BaseYearMonth.plusMonths(pagerState.currentPage.toLong())
     }
 
     var selectedDate by remember { mutableStateOf(LocalDate.now()) }
+    var highlightTrigger by remember { mutableIntStateOf(0) }
+    var monthFilter by remember { mutableStateOf(MonthEventFilter.ALL) }
     var showSearchBar by remember { mutableStateOf(false) }
     var searchQuery by remember { mutableStateOf("") }
-    var showFestivalsSheet by remember { mutableStateOf(false) }
-    var showMonthRememberSheet by remember { mutableStateOf(false) }
     var showAllRememberSheet by remember { mutableStateOf(false) }
     var showCreateDialog by remember { mutableStateOf(false) }
     var editingItem by remember { mutableStateOf<RememberItem?>(null) }
@@ -163,18 +199,62 @@ fun FestivalCalendarScreen(
 
     val festivalsByDate = remember(allFestivals) { allFestivals.groupBy { it.date } }
     val monthFestivals = remember(allFestivals, currentMonth) {
-        allFestivals.filter { YearMonth.from(it.date) == currentMonth }
+        allFestivals
+            .filter { YearMonth.from(it.date) == currentMonth }
+            .sortedWith(compareBy<FestivalEvent> { it.date }.thenBy { it.title })
     }
-    val monthRemembers = remember(rememberItems, currentMonth) {
+    val monthRememberEntries = remember(rememberItems, currentMonth) {
         val daysInMonth = (1..currentMonth.lengthOfMonth()).map { currentMonth.atDay(it) }
-        rememberItems.filter { item -> daysInMonth.any { d -> item.occursOn(d) } }
+        rememberItems.mapNotNull { item ->
+            val firstMatch = daysInMonth.firstOrNull { d -> item.occursOn(d) } ?: return@mapNotNull null
+            MonthListEntry.RememberEntry(item = item, monthOccurrenceDate = firstMatch)
+        }
     }
 
-    val selectedDayFestivals = remember(allFestivals, selectedDate) {
-        allFestivals.filter { it.date == selectedDate }
+    val visibleMonthEntries = remember(monthFestivals, monthRememberEntries, monthFilter) {
+        val raw = buildList {
+            if (monthFilter == MonthEventFilter.ALL || monthFilter == MonthEventFilter.REMEMBER) {
+                addAll(monthRememberEntries)
+            }
+            if (monthFilter == MonthEventFilter.ALL || monthFilter == MonthEventFilter.FESTIVALS) {
+                addAll(monthFestivals.map { MonthListEntry.FestivalEntry(it) })
+            }
+        }
+        // Pinned items first at the top of the month; otherwise strictly 1st -> 30th/31st date-wise
+        raw.sortedWith(
+            compareByDescending<MonthListEntry> { it.pinned }
+                .thenBy { it.sortDate }
+                .thenBy { it.kindOrder }
+                .thenBy { it.title }
+        )
     }
-    val selectedDayRemembers = remember(rememberItems, selectedDate) {
-        rememberItems.filter { it.occursOn(selectedDate) }
+
+    val isSelectedInCurrentMonth = YearMonth.from(selectedDate) == currentMonth
+
+    fun isEntryHighlighted(entry: MonthListEntry): Boolean {
+        if (!isSelectedInCurrentMonth) return false
+        return when (entry) {
+            is MonthListEntry.FestivalEntry -> entry.event.date == selectedDate
+            is MonthListEntry.RememberEntry -> entry.item.occursOn(selectedDate)
+        }
+    }
+
+    val highlightedCount = remember(visibleMonthEntries, selectedDate, currentMonth) {
+        visibleMonthEntries.count { isEntryHighlighted(it) }
+    }
+
+    // When the user taps a date cell on the calendar, reveal the first highlighted item if off-screen
+    LaunchedEffect(highlightTrigger) {
+        if (highlightTrigger <= 0 || searchQuery.isNotBlank()) return@LaunchedEffect
+        val matchIdx = visibleMonthEntries.indexOfFirst { isEntryHighlighted(it) }
+        if (matchIdx >= 0) {
+            // Static header items before list entries: searchbar(1) + month_nav(1) + pager(1) + filters(1) = 4
+            val lazyIdx = 4 + matchIdx
+            val isVisible = listState.layoutInfo.visibleItemsInfo.any { it.index == lazyIdx }
+            if (!isVisible) {
+                listState.animateScrollToItem(lazyIdx)
+            }
+        }
     }
 
     Scaffold(
@@ -211,6 +291,7 @@ fun FestivalCalendarScreen(
                     IconButton(onClick = {
                         haptics.tap()
                         selectedDate = LocalDate.now()
+                        highlightTrigger++
                         scope.launch { pagerState.animateScrollToPage(initialPage) }
                     }) {
                         Icon(Icons.Default.Today, contentDescription = "Today")
@@ -228,36 +309,41 @@ fun FestivalCalendarScreen(
             }
         }
     ) { innerPadding ->
-        Column(
+        LazyColumn(
+            state = listState,
             modifier = Modifier
                 .fillMaxSize()
-                .padding(innerPadding)
-                .padding(horizontal = 12.dp)
-                .verticalScroll(rememberScrollState()),
+                .padding(innerPadding),
+            contentPadding = PaddingValues(start = 12.dp, end = 12.dp, bottom = 88.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
-            AnimatedVisibility(visible = showSearchBar) {
-                OutlinedTextField(
-                    value = searchQuery,
-                    onValueChange = { searchQuery = it },
-                    leadingIcon = { Icon(Icons.Default.Search, contentDescription = null) },
-                    placeholder = { Text("Search festivals or remember items…") },
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth()
-                )
+            item(key = "search_bar") {
+                AnimatedVisibility(visible = showSearchBar) {
+                    OutlinedTextField(
+                        value = searchQuery,
+                        onValueChange = { searchQuery = it },
+                        leadingIcon = { Icon(Icons.Default.Search, contentDescription = null) },
+                        placeholder = { Text("Search festivals or remember items…") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                }
             }
 
             if (searchQuery.isNotBlank()) {
                 val matchingFestivals = allFestivals.filter {
                     it.title.contains(searchQuery, ignoreCase = true) ||
                         it.description.contains(searchQuery, ignoreCase = true)
-                }
+                }.sortedBy { it.date }
                 val matchingRemembers = rememberItems.filter {
                     it.title.contains(searchQuery, ignoreCase = true) ||
                         it.content.contains(searchQuery, ignoreCase = true)
+                }.sortedWith(compareByDescending<RememberItem> { it.pinned }.thenBy { it.localDate() })
+
+                item(key = "search_header") {
+                    Text("Search Results", style = MaterialTheme.typography.titleMedium)
                 }
-                Text("Search Results", style = MaterialTheme.typography.titleMedium)
-                matchingRemembers.forEach { item ->
+                items(matchingRemembers, key = { "sr_rem_${it.id}" }) { item ->
                     RememberItemCard(
                         item = item,
                         onClick = {
@@ -267,231 +353,170 @@ fun FestivalCalendarScreen(
                         onDelete = { deleteItem(item) }
                     )
                 }
-                matchingFestivals.forEach { ev ->
+                items(matchingFestivals, key = { "sr_fest_${it.date}_${it.title}" }) { ev ->
                     HolidayCard(ev)
                 }
             } else {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    IconButton(
-                        enabled = pagerState.currentPage > 0,
-                        onClick = {
-                            haptics.tap()
-                            scope.launch { pagerState.animateScrollToPage(pagerState.currentPage - 1) }
-                        }
+                item(key = "month_header") {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Icon(Icons.AutoMirrored.Filled.KeyboardArrowLeft, contentDescription = "Previous month")
-                    }
-                    Text(
-                        text = "${currentMonth.month.getDisplayName(TextStyle.FULL, Locale.getDefault())} ${currentMonth.year}",
-                        style = MaterialTheme.typography.headlineMedium,
-                        fontWeight = FontWeight.Bold
-                    )
-                    IconButton(
-                        enabled = pagerState.currentPage < TotalMonths - 1,
-                        onClick = {
-                            haptics.tap()
-                            scope.launch { pagerState.animateScrollToPage(pagerState.currentPage + 1) }
-                        }
-                    ) {
-                        Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, contentDescription = "Next month")
-                    }
-                }
-
-                HorizontalPager(
-                    state = pagerState,
-                    modifier = Modifier.fillMaxWidth()
-                ) { page ->
-                    val month = BaseYearMonth.plusMonths(page.toLong())
-                    BigMonthGridCard(
-                        yearMonth = month,
-                        selectedDate = selectedDate,
-                        festivalsByDate = festivalsByDate,
-                        rememberItems = rememberItems,
-                        onSelectDate = { d ->
-                            haptics.tap()
-                            selectedDate = d
-                        }
-                    )
-                }
-
-                // Renamed to "Festivals (N)" & "Remember (N)"
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(10.dp)
-                ) {
-                    FilledTonalButton(
-                        onClick = {
-                            haptics.tap()
-                            showFestivalsSheet = true
-                        },
-                        modifier = Modifier.weight(1f)
-                    ) {
-                        Icon(Icons.Default.Celebration, contentDescription = null, modifier = Modifier.size(18.dp))
-                        Spacer(Modifier.width(6.dp))
-                        Text("Festivals (${monthFestivals.size})", maxLines = 1)
-                    }
-                    OutlinedButton(
-                        onClick = {
-                            haptics.tap()
-                            showMonthRememberSheet = true
-                        },
-                        modifier = Modifier.weight(1f)
-                    ) {
-                        Icon(Icons.Default.BookmarkAdded, contentDescription = null, modifier = Modifier.size(18.dp))
-                        Spacer(Modifier.width(6.dp))
-                        Text("Remember (${monthRemembers.size})", maxLines = 1)
-                    }
-                }
-
-                val dayFmt = remember { DateTimeFormatter.ofPattern("EEEE, dd MMM yyyy") }
-                Text(
-                    text = selectedDate.format(dayFmt),
-                    style = MaterialTheme.typography.titleMedium,
-                    fontWeight = FontWeight.SemiBold,
-                    color = MaterialTheme.colorScheme.primary
-                )
-
-                if (selectedDayFestivals.isEmpty() && selectedDayRemembers.isEmpty()) {
-                    Card(
-                        shape = RoundedCornerShape(16.dp),
-                        colors = CardDefaults.cardColors(
-                            containerColor = MaterialTheme.colorScheme.surfaceContainerLow
-                        ),
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        Text(
-                            "Nothing saved for this day. Tap + to add a Remember note or event.",
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.padding(14.dp)
-                        )
-                    }
-                } else {
-                    selectedDayRemembers.forEach { item ->
-                        RememberItemCard(
-                            item = item,
+                        IconButton(
+                            enabled = pagerState.currentPage > 0,
                             onClick = {
                                 haptics.tap()
-                                editingItem = item
-                                showCreateDialog = true
-                            },
-                            onDelete = {
+                                scope.launch { pagerState.animateScrollToPage(pagerState.currentPage - 1) }
+                            }
+                        ) {
+                            Icon(Icons.AutoMirrored.Filled.KeyboardArrowLeft, contentDescription = "Previous month")
+                        }
+                        Text(
+                            text = "${currentMonth.month.getDisplayName(TextStyle.FULL, Locale.getDefault())} ${currentMonth.year}",
+                            style = MaterialTheme.typography.headlineMedium,
+                            fontWeight = FontWeight.Bold
+                        )
+                        IconButton(
+                            enabled = pagerState.currentPage < TotalMonths - 1,
+                            onClick = {
                                 haptics.tap()
-                                deleteItem(item)
+                                scope.launch { pagerState.animateScrollToPage(pagerState.currentPage + 1) }
+                            }
+                        ) {
+                            Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, contentDescription = "Next month")
+                        }
+                    }
+                }
+
+                item(key = "month_pager") {
+                    HorizontalPager(
+                        state = pagerState,
+                        modifier = Modifier.fillMaxWidth()
+                    ) { page ->
+                        val month = BaseYearMonth.plusMonths(page.toLong())
+                        BigMonthGridCard(
+                            yearMonth = month,
+                            selectedDate = selectedDate,
+                            festivalsByDate = festivalsByDate,
+                            rememberItems = rememberItems,
+                            onSelectDate = { d ->
+                                haptics.tap()
+                                selectedDate = d
+                                highlightTrigger++
                             }
                         )
                     }
-                    selectedDayFestivals.forEach { ev ->
-                        HolidayCard(ev)
-                    }
                 }
 
-                Spacer(Modifier.height(72.dp))
-            }
-        }
-    }
-
-    if (showFestivalsSheet) {
-        ModalBottomSheet(onDismissRequest = { showFestivalsSheet = false }) {
-            var categoryFilter by remember { mutableStateOf<FestivalCategory?>(null) }
-            val filtered = monthFestivals.filter { categoryFilter == null || it.category == categoryFilter }
-
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 20.dp, vertical = 8.dp),
-                verticalArrangement = Arrangement.spacedBy(10.dp)
-            ) {
-                Text(
-                    "${currentMonth.month.getDisplayName(TextStyle.FULL, Locale.getDefault())} ${currentMonth.year} Festivals",
-                    style = MaterialTheme.typography.titleLarge,
-                    fontWeight = FontWeight.Bold
-                )
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .horizontalScroll(rememberScrollState()),
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)
-                ) {
-                    FilterChip(
-                        selected = categoryFilter == null,
-                        onClick = { categoryFilter = null },
-                        label = { Text("All") }
-                    )
-                    FestivalCategory.entries.forEach { cat ->
-                        FilterChip(
-                            selected = categoryFilter == cat,
-                            onClick = { categoryFilter = if (categoryFilter == cat) null else cat },
-                            label = { Text(cat.label) }
-                        )
-                    }
-                }
-                if (filtered.isEmpty()) {
-                    Text(
-                        "No festivals listed for this filter.",
-                        style = MaterialTheme.typography.bodyMedium,
-                        modifier = Modifier.padding(vertical = 20.dp)
-                    )
-                } else {
-                    LazyColumn(
-                        modifier = Modifier.height(340.dp),
-                        verticalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        items(filtered) { ev -> HolidayCard(ev) }
-                    }
-                }
-                Spacer(Modifier.height(12.dp))
-            }
-        }
-    }
-
-    // Month-scoped Remember Sheet (shows only reminders active in currentMonth)
-    if (showMonthRememberSheet) {
-        ModalBottomSheet(onDismissRequest = { showMonthRememberSheet = false }) {
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 20.dp, vertical = 8.dp),
-                verticalArrangement = Arrangement.spacedBy(10.dp)
-            ) {
-                Text(
-                    "${currentMonth.month.getDisplayName(TextStyle.FULL, Locale.getDefault())} ${currentMonth.year} Remember",
-                    style = MaterialTheme.typography.titleLarge,
-                    fontWeight = FontWeight.Bold
-                )
-                if (monthRemembers.isEmpty()) {
-                    Text(
-                        "No Remember items for this month.",
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.padding(vertical = 24.dp)
-                    )
-                } else {
-                    val sorted = monthRemembers.sortedWith(
-                        compareByDescending<RememberItem> { it.pinned }.thenBy { it.dateIso }
-                    )
-                    LazyColumn(
-                        modifier = Modifier.height(340.dp),
-                        verticalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        items(sorted, key = { it.id }) { item ->
-                            RememberItemCard(
-                                item = item,
+                item(key = "month_filters") {
+                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .horizontalScroll(rememberScrollState()),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            val totalCount = monthFestivals.size + monthRememberEntries.size
+                            FilterChip(
+                                selected = monthFilter == MonthEventFilter.ALL,
                                 onClick = {
-                                    showMonthRememberSheet = false
-                                    editingItem = item
-                                    showCreateDialog = true
+                                    haptics.tap()
+                                    monthFilter = MonthEventFilter.ALL
                                 },
-                                onDelete = { deleteItem(item) }
+                                label = { Text("All ($totalCount)") },
+                                colors = FilterChipDefaults.filterChipColors(
+                                    selectedContainerColor = MaterialTheme.colorScheme.primaryContainer
+                                )
+                            )
+                            FilterChip(
+                                selected = monthFilter == MonthEventFilter.FESTIVALS,
+                                onClick = {
+                                    haptics.tap()
+                                    monthFilter = MonthEventFilter.FESTIVALS
+                                },
+                                leadingIcon = {
+                                    Icon(Icons.Default.Celebration, contentDescription = null, modifier = Modifier.size(16.dp))
+                                },
+                                label = { Text("Festivals (${monthFestivals.size})") },
+                                colors = FilterChipDefaults.filterChipColors(
+                                    selectedContainerColor = MaterialTheme.colorScheme.primaryContainer
+                                )
+                            )
+                            FilterChip(
+                                selected = monthFilter == MonthEventFilter.REMEMBER,
+                                onClick = {
+                                    haptics.tap()
+                                    monthFilter = MonthEventFilter.REMEMBER
+                                },
+                                leadingIcon = {
+                                    Icon(Icons.Default.BookmarkAdded, contentDescription = null, modifier = Modifier.size(16.dp))
+                                },
+                                label = { Text("Remember (${monthRememberEntries.size})") },
+                                colors = FilterChipDefaults.filterChipColors(
+                                    selectedContainerColor = MaterialTheme.colorScheme.primaryContainer
+                                )
+                            )
+                        }
+
+                        if (isSelectedInCurrentMonth) {
+                            val summaryText = if (highlightedCount > 0) {
+                                "Selected ${selectedDate.format(DateFmtDdMmYyyy)} • $highlightedCount highlighted below"
+                            } else {
+                                "Selected ${selectedDate.format(DateFmtDdMmYyyy)} • Tap + to add Remember"
+                            }
+                            Text(
+                                text = summaryText,
+                                style = MaterialTheme.typography.labelLarge,
+                                color = MaterialTheme.colorScheme.primary,
+                                fontWeight = FontWeight.SemiBold
                             )
                         }
                     }
                 }
-                Spacer(Modifier.height(12.dp))
+
+                if (visibleMonthEntries.isEmpty()) {
+                    item(key = "month_empty") {
+                        Card(
+                            shape = RoundedCornerShape(16.dp),
+                            colors = CardDefaults.cardColors(
+                                containerColor = MaterialTheme.colorScheme.surfaceContainerLow
+                            ),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Text(
+                                "No festivals or Remember items for ${currentMonth.month.getDisplayName(TextStyle.FULL, Locale.getDefault())} ${currentMonth.year}. Tap + to add a Remember note or event.",
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.padding(14.dp)
+                            )
+                        }
+                    }
+                } else {
+                    items(visibleMonthEntries, key = { it.key }) { entry ->
+                        val highlighted = isEntryHighlighted(entry)
+                        when (entry) {
+                            is MonthListEntry.RememberEntry -> RememberItemCard(
+                                item = entry.item,
+                                displayDate = entry.monthOccurrenceDate,
+                                isHighlighted = highlighted,
+                                onClick = {
+                                    haptics.tap()
+                                    editingItem = entry.item
+                                    showCreateDialog = true
+                                },
+                                onDelete = {
+                                    haptics.tap()
+                                    deleteItem(entry.item)
+                                }
+                            )
+                            is MonthListEntry.FestivalEntry -> HolidayCard(
+                                ev = entry.event,
+                                isHighlighted = highlighted
+                            )
+                        }
+                    }
+                }
             }
         }
     }
@@ -677,14 +702,25 @@ private fun BigMonthGridCard(
 }
 
 @Composable
-private fun HolidayCard(ev: FestivalEvent) {
-    val dateFormatter = remember { DateTimeFormatter.ofPattern("EEE, dd MMM yyyy") }
+private fun HolidayCard(
+    ev: FestivalEvent,
+    isHighlighted: Boolean = false
+) {
     val badgeColor = when (ev.category) {
         FestivalCategory.HINDU -> Color(0xFFE65100)
         FestivalCategory.INDIAN -> Color(0xFF1565C0)
         FestivalCategory.WORLD -> Color(0xFF2E7D32)
     }
-    Card(shape = RoundedCornerShape(16.dp), modifier = Modifier.fillMaxWidth()) {
+    Card(
+        shape = RoundedCornerShape(16.dp),
+        border = if (isHighlighted) BorderStroke(2.dp, MaterialTheme.colorScheme.primary) else null,
+        colors = if (isHighlighted) {
+            CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.7f))
+        } else {
+            CardDefaults.cardColors()
+        },
+        modifier = Modifier.fillMaxWidth()
+    ) {
         Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(5.dp)) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -692,25 +728,47 @@ private fun HolidayCard(ev: FestivalEvent) {
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Text(
-                    ev.date.format(dateFormatter),
+                    ev.date.format(DayCardDateFmt),
                     style = MaterialTheme.typography.labelMedium,
+                    fontWeight = if (isHighlighted) FontWeight.Bold else FontWeight.Medium,
                     color = MaterialTheme.colorScheme.primary
                 )
-                // Clean pill instead of AssistChip so "World Day" text never clips/wraps awkwardly
-                Box(
-                    modifier = Modifier
-                        .clip(RoundedCornerShape(8.dp))
-                        .background(badgeColor.copy(alpha = 0.14f))
-                        .padding(horizontal = 10.dp, vertical = 4.dp)
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Text(
-                        text = ev.category.label,
-                        color = badgeColor,
-                        style = MaterialTheme.typography.labelMedium,
-                        fontWeight = FontWeight.Bold,
-                        maxLines = 1,
-                        softWrap = false
-                    )
+                    if (isHighlighted) {
+                        Box(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(8.dp))
+                                .background(MaterialTheme.colorScheme.primary)
+                                .padding(horizontal = 8.dp, vertical = 3.dp)
+                        ) {
+                            Text(
+                                text = "Selected",
+                                color = MaterialTheme.colorScheme.onPrimary,
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = FontWeight.Bold,
+                                maxLines = 1
+                            )
+                        }
+                    }
+                    // Clean pill instead of AssistChip so "World Day" text never clips/wraps awkwardly
+                    Box(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(8.dp))
+                            .background(badgeColor.copy(alpha = 0.14f))
+                            .padding(horizontal = 10.dp, vertical = 4.dp)
+                    ) {
+                        Text(
+                            text = ev.category.label,
+                            color = badgeColor,
+                            style = MaterialTheme.typography.labelMedium,
+                            fontWeight = FontWeight.Bold,
+                            maxLines = 1,
+                            softWrap = false
+                        )
+                    }
                 }
             }
             Text(ev.title, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
@@ -728,13 +786,21 @@ private fun HolidayCard(ev: FestivalEvent) {
 @Composable
 private fun RememberItemCard(
     item: RememberItem,
+    displayDate: LocalDate? = null,
+    isHighlighted: Boolean = false,
     onClick: () -> Unit,
     onDelete: () -> Unit
 ) {
+    val shownDate = (displayDate ?: item.localDate()).format(DateFmtDdMmYyyy)
     Card(
         shape = RoundedCornerShape(16.dp),
+        border = if (isHighlighted) BorderStroke(2.dp, MaterialTheme.colorScheme.primary) else null,
         colors = CardDefaults.cardColors(
-            containerColor = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.5f)
+            containerColor = if (isHighlighted) {
+                MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.78f)
+            } else {
+                MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.5f)
+            }
         ),
         modifier = Modifier
             .fillMaxWidth()
@@ -754,13 +820,31 @@ private fun RememberItemCard(
             )
             Spacer(Modifier.width(12.dp))
             Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
                     Text(
                         item.title,
                         style = MaterialTheme.typography.titleMedium,
                         fontWeight = FontWeight.Bold,
                         modifier = Modifier.weight(1f)
                     )
+                    if (isHighlighted) {
+                        Box(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(8.dp))
+                                .background(MaterialTheme.colorScheme.primary)
+                                .padding(horizontal = 8.dp, vertical = 2.dp)
+                        ) {
+                            Text(
+                                text = "Selected",
+                                color = MaterialTheme.colorScheme.onPrimary,
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = FontWeight.Bold
+                            )
+                        }
+                    }
                     if (item.pinned) {
                         Icon(
                             Icons.Default.PushPin,
@@ -770,7 +854,6 @@ private fun RememberItemCard(
                         )
                     }
                     if (item.notifyEnabled) {
-                        Spacer(Modifier.width(4.dp))
                         Icon(
                             Icons.Default.NotificationsActive,
                             contentDescription = "Reminder active",
@@ -785,7 +868,7 @@ private fun RememberItemCard(
                 val h12 = if (item.hour % 12 == 0) 12 else item.hour % 12
                 val amPm = if (item.hour < 12) "AM" else "PM"
                 val meta = buildList {
-                    add(item.dateIso)
+                    add(shownDate)
                     add(String.format("%d:%02d %s", h12, item.minute, amPm))
                     if (item.recurrence != RecurrenceType.NONE) add(item.recurrence.label)
                     if (item.notifyEnabled) add(if (item.ringAlert) "Ring + Banner" else "Banner")
@@ -830,7 +913,8 @@ private fun CreateOrEditRememberSheet(
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
             Text(
-                if (existing == null) "Remember (${initialDate})" else "Edit Remember",
+                if (existing == null) "Remember (${initialDate.format(DateFmtDdMmYyyy)})"
+                else "Edit Remember (${existing.localDate().format(DateFmtDdMmYyyy)})",
                 style = MaterialTheme.typography.titleLarge,
                 fontWeight = FontWeight.Bold
             )

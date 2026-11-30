@@ -656,38 +656,73 @@ private fun LevelerTab(
                         addOval(Rect(cx - radius, cy - radius, cx + radius, cy + radius))
                     }
 
-                    clipPath(circlePath) {
-                        rotate(degrees = -horizonDeg, pivot = center) {
-                            drawRect(
-                                color = fillColor.copy(alpha = 0.22f),
-                                topLeft = Offset(cx - radius * 1.5f, cy - radius * 1.5f),
-                                size = Size(radius * 3f, radius * 1.5f)
-                            )
-                            drawLine(
-                                color = fillColor,
-                                start = Offset(cx - radius * 1.5f, cy),
-                                end = Offset(cx + radius * 1.5f, cy),
-                                strokeWidth = 2.5.dp.toPx()
-                            )
-                        }
-                    }
-
-                    // Exact center.y dashed horizontal reference lines (zero pixel mismatch!)
                     val dashEffect = PathEffect.dashPathEffect(floatArrayOf(10f, 8f), 0f)
-                    drawLine(
-                        color = if (isLevel) AlignedGreen.copy(alpha = 0.85f) else onSurface.copy(alpha = 0.45f),
-                        start = Offset(cx - radius + 6.dp.toPx(), cy),
-                        end = Offset(cx - 46.dp.toPx(), cy),
-                        strokeWidth = 1.5.dp.toPx(),
-                        pathEffect = dashEffect
-                    )
-                    drawLine(
-                        color = if (isLevel) AlignedGreen.copy(alpha = 0.85f) else onSurface.copy(alpha = 0.45f),
-                        start = Offset(cx + 46.dp.toPx(), cy),
-                        end = Offset(cx + radius - 6.dp.toPx(), cy),
-                        strokeWidth = 1.5.dp.toPx(),
-                        pathEffect = dashEffect
-                    )
+
+                    if (isHorizontalEdge) {
+                        // Horizontal Edge Mode: top-bottom split with horizontal reference line (—)
+                        clipPath(circlePath) {
+                            rotate(degrees = -horizonDeg, pivot = center) {
+                                drawRect(
+                                    color = fillColor.copy(alpha = 0.22f),
+                                    topLeft = Offset(cx - radius * 1.5f, cy - radius * 1.5f),
+                                    size = Size(radius * 3f, radius * 1.5f)
+                                )
+                                drawLine(
+                                    color = fillColor,
+                                    start = Offset(cx - radius * 1.5f, cy),
+                                    end = Offset(cx + radius * 1.5f, cy),
+                                    strokeWidth = 2.5.dp.toPx()
+                                )
+                            }
+                        }
+
+                        drawLine(
+                            color = if (isLevel) AlignedGreen.copy(alpha = 0.85f) else onSurface.copy(alpha = 0.45f),
+                            start = Offset(cx - radius + 6.dp.toPx(), cy),
+                            end = Offset(cx - 46.dp.toPx(), cy),
+                            strokeWidth = 1.5.dp.toPx(),
+                            pathEffect = dashEffect
+                        )
+                        drawLine(
+                            color = if (isLevel) AlignedGreen.copy(alpha = 0.85f) else onSurface.copy(alpha = 0.45f),
+                            start = Offset(cx + 46.dp.toPx(), cy),
+                            end = Offset(cx + radius - 6.dp.toPx(), cy),
+                            strokeWidth = 1.5.dp.toPx(),
+                            pathEffect = dashEffect
+                        )
+                    } else {
+                        // Vertical Plumb Mode: left-right split with vertical plumb reference line (|)
+                        clipPath(circlePath) {
+                            rotate(degrees = -horizonDeg, pivot = center) {
+                                drawRect(
+                                    color = fillColor.copy(alpha = 0.22f),
+                                    topLeft = Offset(cx - radius * 1.5f, cy - radius * 1.5f),
+                                    size = Size(radius * 1.5f, radius * 3f)
+                                )
+                                drawLine(
+                                    color = fillColor,
+                                    start = Offset(cx, cy - radius * 1.5f),
+                                    end = Offset(cx, cy + radius * 1.5f),
+                                    strokeWidth = 2.5.dp.toPx()
+                                )
+                            }
+                        }
+
+                        drawLine(
+                            color = if (isLevel) AlignedGreen.copy(alpha = 0.85f) else onSurface.copy(alpha = 0.45f),
+                            start = Offset(cx, cy - radius + 6.dp.toPx()),
+                            end = Offset(cx, cy - 46.dp.toPx()),
+                            strokeWidth = 1.5.dp.toPx(),
+                            pathEffect = dashEffect
+                        )
+                        drawLine(
+                            color = if (isLevel) AlignedGreen.copy(alpha = 0.85f) else onSurface.copy(alpha = 0.45f),
+                            start = Offset(cx, cy + 46.dp.toPx()),
+                            end = Offset(cx, cy + radius - 6.dp.toPx()),
+                            strokeWidth = 1.5.dp.toPx(),
+                            pathEffect = dashEffect
+                        )
+                    }
 
                     drawCircle(
                         color = fillColor,

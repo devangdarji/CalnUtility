@@ -217,7 +217,7 @@ private fun AgeCalculatorTab() {
     StatTile(
         title = "Next Birthday",
         value = "In $daysToNextBirthday days",
-        subtitle = nextBirthday.format(DateTimeFormatter.ofPattern("EEEE, dd MMM yyyy")),
+        subtitle = nextBirthday.format(DateTimeFormatter.ofPattern("EEEE, dd-MM-yyyy")),
         containerColor = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.4f),
         modifier = Modifier.fillMaxWidth()
     )
@@ -342,7 +342,7 @@ private fun AddSubtractDaysTab() {
     val ref = baseDate ?: return
     val days = daysText.toLongOrNull() ?: return
     val resultDate = if (isAdd) ref.plusDays(days) else ref.minusDays(days)
-    val formatter = remember { DateTimeFormatter.ofPattern("EEEE, dd MMM yyyy") }
+    val formatter = remember { DateTimeFormatter.ofPattern("EEEE, dd-MM-yyyy") }
 
     StatTile(
         title = "Result Date",
@@ -367,8 +367,8 @@ private fun DateSelectorField(
     onDateSelected: (LocalDate) -> Unit
 ) {
     val haptics = LocalHapticHelper.current
-    val displayFmt = remember { DateTimeFormatter.ofPattern("dd MMM yyyy") }
-    val editFmt = remember { DateTimeFormatter.ofPattern("dd/MM/yyyy") }
+    val displayFmt = remember { DateTimeFormatter.ofPattern("dd-MM-yyyy") }
+    val editFmt = remember { DateTimeFormatter.ofPattern("dd-MM-yyyy") }
 
     var showVisualPicker by remember { mutableStateOf(false) }
     var typeMode by remember { mutableStateOf(false) }
@@ -412,11 +412,11 @@ private fun DateSelectorField(
                         parseError = raw.isNotBlank()
                     }
                 },
-                label = { Text("Enter DD/MM/YYYY") },
-                placeholder = { Text("e.g. 15/08/1998") },
+                label = { Text("Enter DD-MM-YYYY") },
+                placeholder = { Text("e.g. 15-08-1998") },
                 isError = parseError,
                 supportingText = if (parseError) {
-                    { Text("Use DD/MM/YYYY format (e.g. 15/08/1998)") }
+                    { Text("Use DD-MM-YYYY format (e.g. 15-08-1998)") }
                 } else null,
                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
                 singleLine = true,
