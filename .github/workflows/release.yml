@@ -1,14 +1,10 @@
 name: Release APK
 
 on:
-  push:
-    tags:
-      - "v*"
-      - "[0-9].*"
   workflow_dispatch:
     inputs:
       tag_name:
-        description: "Release tag / version (e.g. v1.4.0)"
+        description: "Release tag / version (e.g. v1.4.0 or 1.4.0)"
         required: true
         type: string
 
@@ -36,15 +32,11 @@ jobs:
       - name: Make gradlew executable
         run: chmod +x gradlew
 
-      - name: Derive version name & code from tag
+      - name: Derive version name & code from manual tag
         id: version
         shell: bash
         run: |
-          if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
-            RAW_TAG="${{ inputs.tag_name }}"
-          else
-            RAW_TAG="${{ github.ref_name }}"
-          fi
+          RAW_TAG=$(echo "${{ inputs.tag_name }}" | xargs)
 
           VERSION_NAME="${RAW_TAG#v}"
           VERSION_NAME="${VERSION_NAME#V}"

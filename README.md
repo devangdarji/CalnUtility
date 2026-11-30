@@ -135,23 +135,17 @@ CalnUtility operates **100% offline** with **zero analytics, ads, or network tel
 ./gradlew assembleDebug -PversionName="1.4.0" -PversionCode=10400
 ```
 
-### Tag-Based GitHub Release Workflow
-Pushing a semantic version tag (e.g., `v1.4.0`) automatically triggers [`.github/workflows/release.yml`](.github/workflows/release.yml):
-1. Extracts the version from the Git tag (`v1.4.0` -> `versionName = 1.4.0`, `versionCode = 10400`).
+### Manual Tag-Based GitHub Release Workflow
+Trigger [`.github/workflows/release.yml`](.github/workflows/release.yml) manually from **Actions → Release APK → Run workflow** and enter your version/tag (e.g., `v1.4.0` or `1.4.0`):
+1. Extracts the version from your entered tag (`v1.4.0` -> `versionName = 1.4.0`, `versionCode = 10400`).
 2. Runs unit tests (`testDebugUnitTest`) and builds APKs injecting that version directly into `BuildConfig.VERSION_NAME` & `BuildConfig.VERSION_CODE`.
 3. Signs the release APK if repository secrets (`KEYSTORE_BASE64`, `KEYSTORE_PASSWORD`, `KEY_ALIAS`, `KEY_PASSWORD`) are configured, or packages an installable `CalnUtility-v<version>.apk`.
-4. Creates a GitHub Release tagged with the version and attaches the `.apk` assets with auto-generated release notes.
-
-```bash
-git tag v1.4.0
-git push origin v1.4.0
-```
+4. Creates the tag & GitHub Release and attaches the `.apk` assets with auto-generated release notes.
 
 ---
 
 ## License & Attribution
 
-- Repository: [https://github.com/devangdarji/CalnUtility](https://github.com/devangdarji/CalnUtility)
 - Built with inspiration and open-source reference from:
   - [**Unitto**](https://github.com/sadellie/unitto) (GPL-3.0) — calculator expression architecture & Material 3 converter concepts
   - [**MBCompass**](https://github.com/MubarakNative/MBCompass) (GPL-3.0) — compass & leveler sensor ideas
