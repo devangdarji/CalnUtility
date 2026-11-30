@@ -1,11 +1,15 @@
 package com.calnutility.app.features.sensors
 
 import android.hardware.SensorManager
-import android.media.AudioManager
-import android.media.ToneGenerator
-import android.view.HapticFeedbackConstants
+import android.media.AudioAttributes
+import android.media.AudioFormat
+import android.media.AudioTrack
 import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -16,13 +20,17 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.VolumeOff
 import androidx.compose.material.icons.automirrored.filled.VolumeUp
+import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.Menu
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.WarningAmber
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.AssistChip
 import androidx.compose.material3.AssistChipDefaults
 import androidx.compose.material3.Button
@@ -40,9 +48,9 @@ import androidx.compose.material3.SegmentedButtonDefaults
 import androidx.compose.material3.SingleChoiceSegmentedButtonRow
 import androidx.compose.material3.Tab
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
@@ -55,19 +63,21 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
-import androidx.compose.ui.graphics.drawscope.rotate
-import androidx.compose.ui.platform.LocalView
-import androidx.compose.ui.text.TextMeasurer
-import androidx.compose.ui.text.drawText
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.rememberTextMeasurer
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.calnutility.app.R
+import com.calnutility.app.core.haptics.LocalHapticHelper
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import java.util.Locale
+import kotlin.math.PI
 import kotlin.math.abs
-import kotlin.math.cos
 import kotlin.math.min
 import kotlin.math.roundToInt
 import kotlin.math.sin
@@ -81,19 +91,51 @@ private enum class LevelMode(val label: String) {
 
 private val AlignedGreen = Color(0xFF2E7D32)
 
+/**
+ * Generates a short, crisp mechanical tick click using AudioTrack (closer to physical compass click than a harsh beep).
+ */
 @Composable
-private fun rememberTickPlayer(): () -> Unit {
-    val toneGenerator = remember {
-        runCatching { ToneGenerator(AudioManager.STREAM_SYSTEM, 45) }.getOrNull()
-    }
-    DisposableEffect(Unit) {
-        onDispose {
-            runCatching { toneGenerator?.release() }
+private fun rememberMechanicalTickPlayer(): () -> Unit {
+    val pcmSamples = remember {
+        val sampleRate = 44100
+        val count = (sampleRate * 0.016).toInt() // 16ms click
+        ShortArray(count) { i ->
+            val t = i.toDouble() / sampleRate
+            val env = kotlin.math.exp(-t * 280.0)
+            val wave = sin(2.0 * PI * 1400.0 * t) + 0.5 * sin(2.0 * PI * 2800.0 * t)
+            (wave * env * 14000.0).toInt().coerceIn(Short.MIN_VALUE.toInt(), Short.MAX_VALUE.toInt()).toShort()
         }
     }
-    return remember(toneGenerator) {
+
+    return remember(pcmSamples) {
         {
-            runCatching { toneGenerator?.startTone(ToneGenerator.TONE_PROP_BEEP, 35) }
+            Thread {
+                runCatching {
+                    val bufBytes = pcmSamples.size * 2
+                    val track = AudioTrack.Builder()
+                        .setAudioAttributes(
+                            AudioAttributes.Builder()
+                                .setUsage(AudioAttributes.USAGE_ASSISTANCE_SONIFICATION)
+                                .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
+                                .build()
+                        )
+                        .setAudioFormat(
+                            AudioFormat.Builder()
+                                .setEncoding(AudioFormat.ENCODING_PCM_16BIT)
+                                .setSampleRate(44100)
+                                .setChannelMask(AudioFormat.CHANNEL_OUT_MONO)
+                                .build()
+                        )
+                        .setTransferMode(AudioTrack.MODE_STATIC)
+                        .setBufferSizeInBytes(bufBytes)
+                        .build()
+                    track.write(pcmSamples, 0, pcmSamples.size)
+                    track.play()
+                    Thread.sleep(30)
+                    track.stop()
+                    track.release()
+                }
+            }.start()
         }
     }
 }
@@ -102,28 +144,48 @@ private fun rememberTickPlayer(): () -> Unit {
 @Composable
 fun CompassAndLevelScreen(
     initialTab: Int = 0,
-    hapticEnabled: Boolean = true,
+    soundDefault: Boolean = true,
     onOpenDrawer: () -> Unit
 ) {
+    val haptics = LocalHapticHelper.current
     var selectedTab by remember { mutableIntStateOf(initialTab) }
-    var soundEnabled by remember { mutableStateOf(true) }
+    var soundEnabled by remember { mutableStateOf(soundDefault) }
+    var showCalibDialog by remember { mutableStateOf(false) }
     val orientation by rememberOrientationState()
-    val playTick = rememberTickPlayer()
+    val playTick = rememberMechanicalTickPlayer()
 
     Scaffold(
         topBar = {
             TopAppBar(
-                title = { Text(if (selectedTab == 0) "Compass" else "Bubble Leveler") },
+                title = {
+                    Text(
+                        if (selectedTab == 0) "Compass" else "Bubble Level",
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                },
                 navigationIcon = {
-                    IconButton(onClick = onOpenDrawer) {
+                    IconButton(onClick = {
+                        haptics.tap()
+                        onOpenDrawer()
+                    }) {
                         Icon(Icons.Default.Menu, contentDescription = "Menu")
                     }
                 },
                 actions = {
-                    IconButton(onClick = { soundEnabled = !soundEnabled }) {
+                    IconButton(onClick = {
+                        haptics.tap()
+                        showCalibDialog = true
+                    }) {
+                        Icon(Icons.Default.Info, contentDescription = "Sensor calibration info")
+                    }
+                    IconButton(onClick = {
+                        haptics.tap()
+                        soundEnabled = !soundEnabled
+                    }) {
                         Icon(
                             imageVector = if (soundEnabled) Icons.AutoMirrored.Filled.VolumeUp else Icons.AutoMirrored.Filled.VolumeOff,
-                            contentDescription = if (soundEnabled) "Mute alignment tick" else "Enable alignment tick"
+                            contentDescription = if (soundEnabled) "Mute tick sound" else "Enable tick sound"
                         )
                     }
                 }
@@ -138,25 +200,29 @@ fun CompassAndLevelScreen(
             PrimaryTabRow(selectedTabIndex = selectedTab) {
                 Tab(
                     selected = selectedTab == 0,
-                    onClick = { selectedTab = 0 },
+                    onClick = {
+                        haptics.tap()
+                        selectedTab = 0
+                    },
                     text = { Text("Compass") }
                 )
                 Tab(
                     selected = selectedTab == 1,
-                    onClick = { selectedTab = 1 },
+                    onClick = {
+                        haptics.tap()
+                        selectedTab = 1
+                    },
                     text = { Text("Leveler") }
                 )
             }
 
-            if (!orientation.hasRotationSensor) {
+            if (!orientation.hasRotationSensor && selectedTab == 0) {
                 Box(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .padding(24.dp),
+                    modifier = Modifier.fillMaxSize().padding(24.dp),
                     contentAlignment = Alignment.Center
                 ) {
                     Text(
-                        "Orientation / Magnetometer sensors are not available on this device.",
+                        "Compass magnetometer/rotation sensor is not available on this device.",
                         style = MaterialTheme.typography.bodyLarge
                     )
                 }
@@ -164,13 +230,11 @@ fun CompassAndLevelScreen(
                 when (selectedTab) {
                     0 -> CompassTab(
                         orientation = orientation,
-                        hapticEnabled = hapticEnabled,
                         soundEnabled = soundEnabled,
                         playTick = playTick
                     )
                     1 -> LevelerTab(
                         orientation = orientation,
-                        hapticEnabled = hapticEnabled,
                         soundEnabled = soundEnabled,
                         playTick = playTick
                     )
@@ -178,25 +242,70 @@ fun CompassAndLevelScreen(
             }
         }
     }
+
+    if (showCalibDialog) {
+        val accText = when (orientation.accuracy) {
+            SensorManager.SENSOR_STATUS_ACCURACY_HIGH -> "High Accuracy"
+            SensorManager.SENSOR_STATUS_ACCURACY_MEDIUM -> "Medium Accuracy"
+            SensorManager.SENSOR_STATUS_ACCURACY_LOW -> "Low Accuracy"
+            else -> "Unreliable"
+        }
+        AlertDialog(
+            onDismissRequest = { showCalibDialog = false },
+            title = { Text("Sensor Status: $accText") },
+            text = {
+                Text(
+                    "• For Compass: Wave your phone in a figure-8 motion away from magnets, metal desks, or magnetic phone cases to calibrate.\n\n" +
+                        "• For Leveler: Uses your phone's gravity sensor directly so magnets cannot trick it. Fine-Zero only works when the phone is already nearly flat (±5°)."
+                )
+            },
+            confirmButton = {
+                TextButton(onClick = { showCalibDialog = false }) { Text("Got it") }
+            }
+        )
+    }
 }
 
 @Composable
 private fun CompassTab(
     orientation: OrientationState,
-    hapticEnabled: Boolean,
     soundEnabled: Boolean,
     playTick: () -> Unit
 ) {
-    val textMeasurer = rememberTextMeasurer()
-    val view = LocalView.current
-    val aligned = alignedCardinal(orientation.azimuthDegrees, toleranceDeg = 1.5f)
+    val haptics = LocalHapticHelper.current
+    val targetDeg = orientation.azimuthDegrees
+    val aligned = alignedCardinal(targetDeg, toleranceDeg = 1.5f)
     val isAligned = aligned != null
+
+    // Shortest-path continuous rotation (borrowed from MBCompass)
+    var prevTarget by remember { mutableFloatStateOf(targetDeg) }
+    var continuousDeg by remember { mutableFloatStateOf(targetDeg) }
+    LaunchedEffect(targetDeg) {
+        val diff = targetDeg - prevTarget
+        continuousDeg += when {
+            diff > 180f -> diff - 360f
+            diff < -180f -> diff + 360f
+            else -> diff
+        }
+        prevTarget = targetDeg
+    }
+
+    val animatedRotation by animateFloatAsState(
+        targetValue = -continuousDeg,
+        animationSpec = spring(
+            dampingRatio = Spring.DampingRatioNoBouncy,
+            stiffness = Spring.StiffnessMediumLow
+        ),
+        label = "compassRoseRotation"
+    )
 
     var lastAligned by remember { mutableStateOf<String?>(null) }
     LaunchedEffect(aligned) {
         if (aligned != null && aligned != lastAligned) {
-            if (hapticEnabled) view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
-            if (soundEnabled) playTick()
+            withContext(Dispatchers.Main) {
+                haptics.heavyTick()
+                if (soundEnabled) playTick()
+            }
         }
         lastAligned = aligned
     }
@@ -207,20 +316,61 @@ private fun CompassTab(
         label = "compassAccent"
     )
     val errorColor = MaterialTheme.colorScheme.error
-    val onSurface = MaterialTheme.colorScheme.onSurface
-    val surfaceVariant = MaterialTheme.colorScheme.surfaceVariant
-    val labelStyle = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold)
+    val roseTint by animateColorAsState(
+        targetValue = if (isAligned) AlignedGreen else MaterialTheme.colorScheme.onBackground,
+        label = "roseTint"
+    )
 
     Column(
         modifier = Modifier
             .fillMaxSize()
-            .padding(20.dp),
+            .padding(16.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.SpaceEvenly
     ) {
+        // Fixed lubber line + MBCompass Rose dial
+        Box(
+            modifier = Modifier
+                .fillMaxWidth(0.9f)
+                .aspectRatio(1f),
+            contentAlignment = Alignment.Center
+        ) {
+            // Fixed top alignment indicator line
+            Canvas(modifier = Modifier.fillMaxSize()) {
+                val center = Offset(size.width / 2f, size.height / 2f)
+                val radius = size.minDimension / 2f
+                drawCircle(
+                    color = if (isAligned) AlignedGreen.copy(alpha = 0.08f) else Color.Transparent,
+                    radius = radius * 0.96f
+                )
+                drawCircle(
+                    color = if (isAligned) AlignedGreen.copy(alpha = 0.7f) else primary.copy(alpha = 0.25f),
+                    radius = radius * 0.96f,
+                    style = Stroke(width = if (isAligned) 4.dp.toPx() else 2.dp.toPx())
+                )
+                drawLine(
+                    color = if (isAligned) AlignedGreen else errorColor,
+                    start = Offset(center.x, 2.dp.toPx()),
+                    end = Offset(center.x, 22.dp.toPx()),
+                    strokeWidth = 4.dp.toPx(),
+                    cap = StrokeCap.Round
+                )
+            }
+
+            Image(
+                painter = painterResource(id = R.drawable.mbcompass_rose),
+                contentDescription = "Compass Rose",
+                colorFilter = ColorFilter.tint(roseTint),
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(18.dp)
+                    .graphicsLayer { rotationZ = animatedRotation }
+            )
+        }
+
         Column(horizontalAlignment = Alignment.CenterHorizontally) {
             Text(
-                text = "${orientation.azimuthDegrees.roundToInt()}° ${cardinalLabel(orientation.azimuthDegrees)}",
+                text = "${targetDeg.roundToInt()}° ${cardinalLabel(targetDeg)}",
                 style = MaterialTheme.typography.displayLarge,
                 fontWeight = FontWeight.Bold,
                 color = accentColor
@@ -230,7 +380,7 @@ private fun CompassTab(
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
-            Spacer(Modifier.height(6.dp))
+            Spacer(Modifier.height(8.dp))
             if (isAligned) {
                 AssistChip(
                     onClick = {},
@@ -244,143 +394,46 @@ private fun CompassTab(
                 AssistChip(
                     onClick = {},
                     leadingIcon = { Icon(Icons.Default.WarningAmber, contentDescription = null) },
-                    label = { Text("Low accuracy — wave phone in figure-8") }
+                    label = { Text("Low accuracy — wave in figure-8") }
                 )
-            }
-        }
-
-        Box(
-            modifier = Modifier
-                .fillMaxWidth(0.88f)
-                .aspectRatio(1f),
-            contentAlignment = Alignment.Center
-        ) {
-            Canvas(modifier = Modifier.fillMaxSize()) {
-                val radius = size.minDimension / 2f
-                val center = Offset(size.width / 2f, size.height / 2f)
-
-                drawCircle(
-                    color = if (isAligned) AlignedGreen.copy(alpha = 0.10f) else surfaceVariant.copy(alpha = 0.45f),
-                    radius = radius
+            } else {
+                AssistChip(
+                    onClick = {},
+                    label = { Text("Magnetic North") }
                 )
-                drawCircle(
-                    color = accentColor.copy(alpha = if (isAligned) 0.9f else 0.4f),
-                    radius = radius,
-                    style = Stroke(width = if (isAligned) 6.dp.toPx() else 4.dp.toPx())
-                )
-
-                // Fixed lubber line at top
-                drawLine(
-                    color = if (isAligned) AlignedGreen else errorColor,
-                    start = Offset(center.x, center.y - radius - 8.dp.toPx()),
-                    end = Offset(center.x, center.y - radius + 18.dp.toPx()),
-                    strokeWidth = 4.5.dp.toPx(),
-                    cap = StrokeCap.Round
-                )
-
-                rotate(degrees = -orientation.azimuthDegrees, pivot = center) {
-                    for (deg in 0 until 360 step 5) {
-                        val isMajor = deg % 30 == 0
-                        val isCardinal = deg % 90 == 0
-                        val isMid = deg % 15 == 0
-                        val tickLen = when {
-                            isCardinal -> 22.dp.toPx()
-                            isMajor -> 17.dp.toPx()
-                            isMid -> 11.dp.toPx()
-                            else -> 6.dp.toPx()
-                        }
-                        val rad = Math.toRadians(deg.toDouble() - 90.0)
-                        val outer = Offset(
-                            center.x + (radius - 10.dp.toPx()) * cos(rad).toFloat(),
-                            center.y + (radius - 10.dp.toPx()) * sin(rad).toFloat()
-                        )
-                        val inner = Offset(
-                            center.x + (radius - 10.dp.toPx() - tickLen) * cos(rad).toFloat(),
-                            center.y + (radius - 10.dp.toPx() - tickLen) * sin(rad).toFloat()
-                        )
-                        drawLine(
-                            color = when {
-                                deg == 0 -> errorColor
-                                isCardinal && isAligned -> AlignedGreen
-                                isMajor -> onSurface.copy(alpha = 0.9f)
-                                else -> onSurface.copy(alpha = 0.35f)
-                            },
-                            start = inner,
-                            end = outer,
-                            strokeWidth = if (isCardinal) 3.dp.toPx() else if (isMajor) 2.2.dp.toPx() else 1.2.dp.toPx()
-                        )
-                    }
-
-                    // North indicator triangle
-                    val northPath = Path().apply {
-                        moveTo(center.x, center.y - radius * 0.42f)
-                        lineTo(center.x - 10.dp.toPx(), center.y)
-                        lineTo(center.x + 10.dp.toPx(), center.y)
-                        close()
-                    }
-                    drawPath(northPath, color = if (aligned == "N") AlignedGreen else errorColor)
-
-                    val southPath = Path().apply {
-                        moveTo(center.x, center.y + radius * 0.42f)
-                        lineTo(center.x - 10.dp.toPx(), center.y)
-                        lineTo(center.x + 10.dp.toPx(), center.y)
-                        close()
-                    }
-                    drawPath(southPath, color = onSurface.copy(alpha = 0.35f))
-
-                    drawCardinalText(textMeasurer, "N", center, radius * 0.65f, -90.0, if (aligned == "N") AlignedGreen else errorColor, labelStyle)
-                    drawCardinalText(textMeasurer, "E", center, radius * 0.65f, 0.0, if (aligned == "E") AlignedGreen else onSurface, labelStyle)
-                    drawCardinalText(textMeasurer, "S", center, radius * 0.65f, 90.0, if (aligned == "S") AlignedGreen else onSurface, labelStyle)
-                    drawCardinalText(textMeasurer, "W", center, radius * 0.65f, 180.0, if (aligned == "W") AlignedGreen else onSurface, labelStyle)
-                }
-
-                drawCircle(color = onSurface, radius = 6.dp.toPx(), center = center)
             }
         }
     }
-}
-
-private fun androidx.compose.ui.graphics.drawscope.DrawScope.drawCardinalText(
-    textMeasurer: TextMeasurer,
-    text: String,
-    center: Offset,
-    dist: Float,
-    angleDeg: Double,
-    color: Color,
-    style: androidx.compose.ui.text.TextStyle
-) {
-    val result = textMeasurer.measure(text, style = style.copy(color = color))
-    val rad = Math.toRadians(angleDeg)
-    val x = center.x + dist * cos(rad).toFloat() - result.size.width / 2f
-    val y = center.y + dist * sin(rad).toFloat() - result.size.height / 2f
-    drawText(result, topLeft = Offset(x, y))
 }
 
 @Composable
 private fun LevelerTab(
     orientation: OrientationState,
-    hapticEnabled: Boolean,
     soundEnabled: Boolean,
     playTick: () -> Unit
 ) {
+    val haptics = LocalHapticHelper.current
     var mode by remember { mutableStateOf(LevelMode.SURFACE) }
-    var pitchOffset by remember { mutableFloatStateOf(0f) }
-    var rollOffset by remember { mutableFloatStateOf(0f) }
+    var pitchTrim by remember { mutableFloatStateOf(0f) }
+    var rollTrim by remember { mutableFloatStateOf(0f) }
+    var trimWarning by remember { mutableStateOf<String?>(null) }
 
-    val pitch = (orientation.pitchDegrees - pitchOffset).coerceIn(-90f, 90f)
-    val roll = (orientation.rollDegrees - rollOffset).coerceIn(-90f, 90f)
+    val trueRoll = orientation.surfaceRollDeg
+    val truePitch = orientation.surfacePitchDeg
+    val roll = (trueRoll - rollTrim).coerceIn(-90f, 90f)
+    val pitch = (truePitch - pitchTrim).coerceIn(-90f, 90f)
+    val verticalTilt = orientation.verticalTiltDeg
 
     val isLevel = when (mode) {
         LevelMode.SURFACE -> abs(pitch) < 0.6f && abs(roll) < 0.6f
         LevelMode.HORIZONTAL -> abs(roll) < 0.6f
-        LevelMode.VERTICAL -> abs(abs(pitch) - 90f) < 0.6f || abs(pitch) < 0.6f
+        LevelMode.VERTICAL -> abs(verticalTilt) < 0.6f || abs(abs(verticalTilt) - 180f) < 0.6f
     }
 
-    val view = LocalView.current
     var wasLevel by remember { mutableStateOf(false) }
     LaunchedEffect(isLevel) {
         if (isLevel && !wasLevel) {
-            if (hapticEnabled) view.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
+            haptics.heavyTick()
             if (soundEnabled) playTick()
         }
         wasLevel = isLevel
@@ -405,7 +458,10 @@ private fun LevelerTab(
             LevelMode.entries.forEachIndexed { index, item ->
                 SegmentedButton(
                     selected = mode == item,
-                    onClick = { mode = item },
+                    onClick = {
+                        haptics.tap()
+                        mode = item
+                    },
                     shape = SegmentedButtonDefaults.itemShape(index, LevelMode.entries.size)
                 ) {
                     Text(item.label)
@@ -419,35 +475,61 @@ private fun LevelerTab(
                 containerColor = activeColor.copy(alpha = 0.14f)
             )
         ) {
-            Row(
+            Column(
                 modifier = Modifier.padding(horizontal = 24.dp, vertical = 14.dp),
-                horizontalArrangement = Arrangement.spacedBy(24.dp),
-                verticalAlignment = Alignment.CenterVertically
+                horizontalAlignment = Alignment.CenterHorizontally
             ) {
-                Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                    Text("X (Roll)", style = MaterialTheme.typography.labelMedium)
-                    Text(
-                        String.format(Locale.US, "%.1f°", roll),
-                        style = MaterialTheme.typography.headlineMedium,
-                        fontWeight = FontWeight.Bold,
-                        color = activeColor
-                    )
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(24.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    if (mode == LevelMode.VERTICAL) {
+                        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                            Text("Plumb Tilt", style = MaterialTheme.typography.labelMedium)
+                            Text(
+                                String.format(Locale.US, "%.1f°", verticalTilt),
+                                style = MaterialTheme.typography.headlineMedium,
+                                fontWeight = FontWeight.Bold,
+                                color = activeColor
+                            )
+                        }
+                    } else {
+                        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                            Text("X (Roll)", style = MaterialTheme.typography.labelMedium)
+                            Text(
+                                String.format(Locale.US, "%.1f°", roll),
+                                style = MaterialTheme.typography.headlineMedium,
+                                fontWeight = FontWeight.Bold,
+                                color = activeColor
+                            )
+                        }
+                        if (mode == LevelMode.SURFACE) {
+                            Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                                Text("Y (Pitch)", style = MaterialTheme.typography.labelMedium)
+                                Text(
+                                    String.format(Locale.US, "%.1f°", pitch),
+                                    style = MaterialTheme.typography.headlineMedium,
+                                    fontWeight = FontWeight.Bold,
+                                    color = activeColor
+                                )
+                            }
+                        }
+                    }
+                    if (isLevel) {
+                        Text(
+                            "LEVEL",
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.Bold,
+                            color = AlignedGreen
+                        )
+                    }
                 }
-                Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                    Text("Y (Pitch)", style = MaterialTheme.typography.labelMedium)
+                if (rollTrim != 0f || pitchTrim != 0f) {
+                    Spacer(Modifier.height(4.dp))
                     Text(
-                        String.format(Locale.US, "%.1f°", pitch),
-                        style = MaterialTheme.typography.headlineMedium,
-                        fontWeight = FontWeight.Bold,
-                        color = activeColor
-                    )
-                }
-                if (isLevel) {
-                    Text(
-                        "LEVEL",
-                        style = MaterialTheme.typography.titleMedium,
-                        fontWeight = FontWeight.Bold,
-                        color = AlignedGreen
+                        String.format(Locale.US, "Fine-zero trim: X %.1f°, Y %.1f°", rollTrim, pitchTrim),
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                 }
             }
@@ -457,7 +539,7 @@ private fun LevelerTab(
             LevelMode.SURFACE -> {
                 Canvas(
                     modifier = Modifier
-                        .fillMaxWidth(0.8f)
+                        .fillMaxWidth(0.78f)
                         .aspectRatio(1f)
                 ) {
                     val radius = size.minDimension / 2f
@@ -492,13 +574,14 @@ private fun LevelerTab(
 
                     val maxTilt = 45f
                     val dx = (roll / maxTilt).coerceIn(-1f, 1f) * (radius * 0.72f)
-                    val dy = (-pitch / maxTilt).coerceIn(-1f, 1f) * (radius * 0.72f)
-                    val bubblePos = Offset(center.x + dx, center.y + dy)
+                    val dy = (pitch / maxTilt).coerceIn(-1f, 1f) * (radius * 0.72f)
                     val dist = sqrt(dx * dx + dy * dy)
                     val clampedPos = if (dist > radius * 0.72f) {
                         val scale = (radius * 0.72f) / dist
                         Offset(center.x + dx * scale, center.y + dy * scale)
-                    } else bubblePos
+                    } else {
+                        Offset(center.x + dx, center.y + dy)
+                    }
 
                     drawCircle(
                         color = activeColor,
@@ -551,7 +634,7 @@ private fun LevelerTab(
             LevelMode.VERTICAL -> {
                 Canvas(
                     modifier = Modifier
-                        .height(280.dp)
+                        .height(260.dp)
                         .fillMaxWidth(0.28f)
                 ) {
                     val w = size.width
@@ -581,7 +664,8 @@ private fun LevelerTab(
                         end = Offset(w - 8.dp.toPx(), cy + 24.dp.toPx()),
                         strokeWidth = 2.dp.toPx()
                     )
-                    val offsetY = (-pitch / 45f).coerceIn(-1f, 1f) * (h * 0.38f)
+                    val normalizedTilt = if (verticalTilt > 90f) verticalTilt - 180f else if (verticalTilt < -90f) verticalTilt + 180f else verticalTilt
+                    val offsetY = (normalizedTilt / 45f).coerceIn(-1f, 1f) * (h * 0.38f)
                     drawCircle(
                         color = activeColor,
                         radius = w * 0.32f,
@@ -591,20 +675,38 @@ private fun LevelerTab(
             }
         }
 
-        Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-            Button(onClick = {
-                pitchOffset = orientation.pitchDegrees
-                rollOffset = orientation.rollDegrees
-            }) {
-                Text("Zero / Calibrate")
+        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+            trimWarning?.let { warn ->
+                Text(
+                    text = warn,
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.error,
+                    modifier = Modifier.padding(bottom = 6.dp)
+                )
             }
-            OutlinedButton(onClick = {
-                pitchOffset = 0f
-                rollOffset = 0f
-            }) {
-                Icon(Icons.Default.Refresh, contentDescription = null)
-                Spacer(Modifier.padding(start = 6.dp))
-                Text("Reset")
+            Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                Button(onClick = {
+                    haptics.tap()
+                    if (abs(trueRoll) <= 5f && abs(truePitch) <= 5f) {
+                        rollTrim = trueRoll
+                        pitchTrim = truePitch
+                        trimWarning = null
+                    } else {
+                        trimWarning = "Lay phone nearly flat (within ±5°) to fine-zero camera bump."
+                    }
+                }) {
+                    Text("Fine-Zero (±5°)")
+                }
+                OutlinedButton(onClick = {
+                    haptics.tap()
+                    pitchTrim = 0f
+                    rollTrim = 0f
+                    trimWarning = null
+                }) {
+                    Icon(Icons.Default.Refresh, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Spacer(Modifier.width(6.dp))
+                    Text("True 0°")
+                }
             }
         }
     }

@@ -14,6 +14,7 @@ import androidx.compose.runtime.State
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.ui.platform.LocalContext
+import kotlin.math.abs
 import kotlin.math.atan2
 import kotlin.math.cos
 import kotlin.math.sin
@@ -21,11 +22,14 @@ import kotlin.math.sqrt
 
 data class OrientationState(
     val azimuthDegrees: Float = 0f,
-    val pitchDegrees: Float = 0f,
-    val rollDegrees: Float = 0f,
+    // Pure gravity-derived angles (unaffected by magnetic interference)
+    val surfaceRollDeg: Float = 0f,
+    val surfacePitchDeg: Float = 0f,
+    val verticalTiltDeg: Float = 0f,
     val magneticStrengthUt: Float = 0f,
     val accuracy: Int = SensorManager.SENSOR_STATUS_ACCURACY_HIGH,
-    val hasRotationSensor: Boolean = true
+    val hasRotationSensor: Boolean = true,
+    val hasGravitySensor: Boolean = true
 )
 
 @Composable
@@ -36,6 +40,7 @@ fun rememberOrientationState(): State<OrientationState> {
     DisposableEffect(context) {
         val sensorManager = context.getSystemService(Context.SENSOR_SERVICE) as SensorManager
         val rotationSensor = sensorManager.getDefaultSensor(Sensor.TYPE_ROTATION_VECTOR)
+        val gravitySensor = sensorManager.getDefaultSensor(Sensor.TYPE_GRAVITY)
         val accelSensor = sensorManager.getDefaultSensor(Sensor.TYPE_ACCELEROMETER)
         val magnetSensor = sensorManager.getDefaultSensor(Sensor.TYPE_MAGNETIC_FIELD)
 
@@ -47,14 +52,16 @@ fun rememberOrientationState(): State<OrientationState> {
         var hasAccel = false
         var hasMagnet = false
 
-        // Circular vector smoothing (sin/cos) avoids 359° -> 0° wraparound glitches
         var smoothSin = 0.0
         var smoothCos = 1.0
         var initializedAzimuth = false
-        var smoothedPitch = 0f
-        var smoothedRoll = 0f
 
-        fun updateFromMatrix() {
+        var smoothRoll = 0f
+        var smoothPitch = 0f
+        var smoothVertical = 0f
+        var initializedGravity = false
+
+        fun updateCompassFromMatrix() {
             @Suppress("DEPRECATION")
             val displayRotation = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
                 context.display?.rotation ?: Surface.ROTATION_0
@@ -80,7 +87,7 @@ fun rememberOrientationState(): State<OrientationState> {
 
             SensorManager.getOrientation(adjustedMatrix, orientationAngles)
             val azimuthRad = orientationAngles[0].toDouble()
-            val alpha = 0.18
+            val alpha = 0.16
             if (!initializedAzimuth) {
                 smoothSin = sin(azimuthRad)
                 smoothCos = cos(azimuthRad)
@@ -89,18 +96,40 @@ fun rememberOrientationState(): State<OrientationState> {
                 smoothSin += alpha * (sin(azimuthRad) - smoothSin)
                 smoothCos += alpha * (cos(azimuthRad) - smoothCos)
             }
-
             val smoothAzimuthDeg = ((Math.toDegrees(atan2(smoothSin, smoothCos)).toFloat()) + 360f) % 360f
-            val rawPitch = Math.toDegrees(orientationAngles[1].toDouble()).toFloat()
-            val rawRoll = Math.toDegrees(orientationAngles[2].toDouble()).toFloat()
 
-            smoothedPitch += 0.22f * (rawPitch - smoothedPitch)
-            smoothedRoll += 0.22f * (rawRoll - smoothedRoll)
+            state.value = state.value.copy(azimuthDegrees = smoothAzimuthDeg)
+        }
+
+        fun updateLevelFromGravity(gx: Float, gy: Float, gz: Float) {
+            // Pure accelerometer/gravity tilt angles (resistant to magnetic tricks)
+            val norm = sqrt(gx * gx + gy * gy + gz * gz).coerceAtLeast(0.001f)
+            val nx = gx / norm
+            val ny = gy / norm
+            val nz = gz / norm
+
+            // Flat surface: roll (left-right X), pitch (front-back Y)
+            val rawRoll = Math.toDegrees(atan2(-nx.toDouble(), sqrt((ny * ny + nz * nz).toDouble()))).toFloat()
+            val rawPitch = Math.toDegrees(atan2(ny.toDouble(), sqrt((nx * nx + nz * nz).toDouble()))).toFloat()
+            // Vertical plumb: how far off from upright 90° (when holding phone vertically)
+            val rawVertical = Math.toDegrees(atan2(nx.toDouble(), ny.toDouble())).toFloat()
+
+            val alpha = 0.2f
+            if (!initializedGravity) {
+                smoothRoll = rawRoll
+                smoothPitch = rawPitch
+                smoothVertical = rawVertical
+                initializedGravity = true
+            } else {
+                smoothRoll += alpha * (rawRoll - smoothRoll)
+                smoothPitch += alpha * (rawPitch - smoothPitch)
+                smoothVertical += alpha * (rawVertical - smoothVertical)
+            }
 
             state.value = state.value.copy(
-                azimuthDegrees = smoothAzimuthDeg,
-                pitchDegrees = smoothedPitch,
-                rollDegrees = smoothedRoll
+                surfaceRollDeg = smoothRoll,
+                surfacePitchDeg = smoothPitch,
+                verticalTiltDeg = smoothVertical
             )
         }
 
@@ -109,14 +138,20 @@ fun rememberOrientationState(): State<OrientationState> {
                 when (event.sensor.type) {
                     Sensor.TYPE_ROTATION_VECTOR -> {
                         SensorManager.getRotationMatrixFromVector(rotationMatrix, event.values)
-                        updateFromMatrix()
+                        updateCompassFromMatrix()
+                    }
+                    Sensor.TYPE_GRAVITY -> {
+                        updateLevelFromGravity(event.values[0], event.values[1], event.values[2])
                     }
                     Sensor.TYPE_ACCELEROMETER -> {
                         System.arraycopy(event.values, 0, lastAccel, 0, 3)
                         hasAccel = true
+                        if (gravitySensor == null) {
+                            updateLevelFromGravity(lastAccel[0], lastAccel[1], lastAccel[2])
+                        }
                         if (rotationSensor == null && hasMagnet) {
                             if (SensorManager.getRotationMatrix(rotationMatrix, null, lastAccel, lastMagnet)) {
-                                updateFromMatrix()
+                                updateCompassFromMatrix()
                             }
                         }
                     }
@@ -131,7 +166,7 @@ fun rememberOrientationState(): State<OrientationState> {
                         state.value = state.value.copy(magneticStrengthUt = strength)
                         if (rotationSensor == null && hasAccel) {
                             if (SensorManager.getRotationMatrix(rotationMatrix, null, lastAccel, lastMagnet)) {
-                                updateFromMatrix()
+                                updateCompassFromMatrix()
                             }
                         }
                     }
@@ -152,6 +187,14 @@ fun rememberOrientationState(): State<OrientationState> {
             sensorManager.registerListener(listener, magnetSensor, SensorManager.SENSOR_DELAY_GAME)
         } else {
             state.value = state.value.copy(hasRotationSensor = false)
+        }
+
+        if (gravitySensor != null) {
+            sensorManager.registerListener(listener, gravitySensor, SensorManager.SENSOR_DELAY_GAME)
+        } else if (accelSensor != null) {
+            sensorManager.registerListener(listener, accelSensor, SensorManager.SENSOR_DELAY_GAME)
+        } else {
+            state.value = state.value.copy(hasGravitySensor = false)
         }
 
         if (magnetSensor != null) {
@@ -177,16 +220,13 @@ fun cardinalLabel(azimuth: Float): String = when (azimuth) {
     else -> "N"
 }
 
-/**
- * Returns the aligned cardinal direction name ("N", "E", "S", "W") if within [toleranceDeg], or null.
- */
 fun alignedCardinal(azimuth: Float, toleranceDeg: Float = 1.5f): String? {
     val normalized = ((azimuth % 360f) + 360f) % 360f
     return when {
         normalized <= toleranceDeg || normalized >= 360f - toleranceDeg -> "N"
-        kotlin.math.abs(normalized - 90f) <= toleranceDeg -> "E"
-        kotlin.math.abs(normalized - 180f) <= toleranceDeg -> "S"
-        kotlin.math.abs(normalized - 270f) <= toleranceDeg -> "W"
+        abs(normalized - 90f) <= toleranceDeg -> "E"
+        abs(normalized - 180f) <= toleranceDeg -> "S"
+        abs(normalized - 270f) <= toleranceDeg -> "W"
         else -> null
     }
 }

@@ -5,6 +5,7 @@ import androidx.datastore.core.DataStore
 import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
+import androidx.datastore.preferences.core.intPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import com.calnutility.app.core.theme.ThemeMode
@@ -13,13 +14,24 @@ import kotlinx.coroutines.flow.map
 
 private val Context.dataStore: DataStore<Preferences> by preferencesDataStore(name = "calnutility_prefs")
 
+enum class CalcButtonShape(val label: String) {
+    PILL("Circle / Pill"),
+    SQUIRCLE("Squircle"),
+    ROUNDED("Rounded Square"),
+    SQUARE("Sharp Square")
+}
+
 data class UserSettings(
     val themeMode: ThemeMode = ThemeMode.SYSTEM,
     val dynamicColor: Boolean = true,
     val hapticFeedback: Boolean = true,
+    val soundFeedback: Boolean = true,
     val radianMode: Boolean = false,
     val trueNorthCompass: Boolean = false,
-    val stripTrackingParamsByDefault: Boolean = true
+    val stripTrackingParamsByDefault: Boolean = true,
+    val calcButtonShape: CalcButtonShape = CalcButtonShape.SQUIRCLE,
+    val dailyScreenTimeLimitMinutes: Int = 240,
+    val screenTimeAlertsEnabled: Boolean = true
 )
 
 class AppPreferences(private val context: Context) {
@@ -28,20 +40,29 @@ class AppPreferences(private val context: Context) {
         val THEME_MODE = stringPreferencesKey("theme_mode")
         val DYNAMIC_COLOR = booleanPreferencesKey("dynamic_color")
         val HAPTIC_FEEDBACK = booleanPreferencesKey("haptic_feedback")
+        val SOUND_FEEDBACK = booleanPreferencesKey("sound_feedback")
         val RADIAN_MODE = booleanPreferencesKey("radian_mode")
         val TRUE_NORTH = booleanPreferencesKey("true_north")
         val STRIP_TRACKING = booleanPreferencesKey("strip_tracking")
+        val CALC_BUTTON_SHAPE = stringPreferencesKey("calc_button_shape")
+        val DAILY_SCREEN_TIME_LIMIT_MIN = intPreferencesKey("daily_screen_time_limit_min")
+        val SCREEN_TIME_ALERTS = booleanPreferencesKey("screen_time_alerts")
     }
 
     val settingsFlow: Flow<UserSettings> = context.dataStore.data.map { prefs ->
         val themeName = prefs[Keys.THEME_MODE] ?: ThemeMode.SYSTEM.name
+        val shapeName = prefs[Keys.CALC_BUTTON_SHAPE] ?: CalcButtonShape.SQUIRCLE.name
         UserSettings(
             themeMode = runCatching { ThemeMode.valueOf(themeName) }.getOrDefault(ThemeMode.SYSTEM),
             dynamicColor = prefs[Keys.DYNAMIC_COLOR] ?: true,
             hapticFeedback = prefs[Keys.HAPTIC_FEEDBACK] ?: true,
+            soundFeedback = prefs[Keys.SOUND_FEEDBACK] ?: true,
             radianMode = prefs[Keys.RADIAN_MODE] ?: false,
             trueNorthCompass = prefs[Keys.TRUE_NORTH] ?: false,
-            stripTrackingParamsByDefault = prefs[Keys.STRIP_TRACKING] ?: true
+            stripTrackingParamsByDefault = prefs[Keys.STRIP_TRACKING] ?: true,
+            calcButtonShape = runCatching { CalcButtonShape.valueOf(shapeName) }.getOrDefault(CalcButtonShape.SQUIRCLE),
+            dailyScreenTimeLimitMinutes = prefs[Keys.DAILY_SCREEN_TIME_LIMIT_MIN] ?: 240,
+            screenTimeAlertsEnabled = prefs[Keys.SCREEN_TIME_ALERTS] ?: true
         )
     }
 
@@ -57,6 +78,10 @@ class AppPreferences(private val context: Context) {
         context.dataStore.edit { it[Keys.HAPTIC_FEEDBACK] = enabled }
     }
 
+    suspend fun setSoundFeedback(enabled: Boolean) {
+        context.dataStore.edit { it[Keys.SOUND_FEEDBACK] = enabled }
+    }
+
     suspend fun setRadianMode(enabled: Boolean) {
         context.dataStore.edit { it[Keys.RADIAN_MODE] = enabled }
     }
@@ -67,5 +92,17 @@ class AppPreferences(private val context: Context) {
 
     suspend fun setStripTrackingParams(enabled: Boolean) {
         context.dataStore.edit { it[Keys.STRIP_TRACKING] = enabled }
+    }
+
+    suspend fun setCalcButtonShape(shape: CalcButtonShape) {
+        context.dataStore.edit { it[Keys.CALC_BUTTON_SHAPE] = shape.name }
+    }
+
+    suspend fun setDailyScreenTimeLimitMinutes(minutes: Int) {
+        context.dataStore.edit { it[Keys.DAILY_SCREEN_TIME_LIMIT_MIN] = minutes }
+    }
+
+    suspend fun setScreenTimeAlertsEnabled(enabled: Boolean) {
+        context.dataStore.edit { it[Keys.SCREEN_TIME_ALERTS] = enabled }
     }
 }

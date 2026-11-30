@@ -3,6 +3,7 @@ package com.calnutility.app.features.privacy
 import android.app.AppOpsManager
 import android.app.usage.NetworkStats
 import android.app.usage.NetworkStatsManager
+import android.app.usage.StorageStatsManager
 import android.app.usage.UsageStatsManager
 import android.content.Context
 import android.content.pm.ApplicationInfo
@@ -12,9 +13,12 @@ import android.graphics.drawable.Drawable
 import android.net.ConnectivityManager
 import android.os.Build
 import android.os.Process
+import android.os.storage.StorageManager
 import android.text.format.Formatter
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import java.io.File
+import java.security.MessageDigest
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -50,9 +54,28 @@ data class AppPrivacyInfo(
     val packageName: String,
     val appName: String,
     val versionName: String,
+    val versionCode: Long,
+    val targetSdk: Int,
+    val minSdk: Int,
     val uid: Int,
     val isSystemApp: Boolean,
     val icon: Drawable?,
+    val installerSource: String,
+    val firstInstallMillis: Long,
+    val lastUpdateMillis: Long,
+    val apkSizeBytes: Long,
+    val apkPath: String,
+    val dataDir: String,
+    val signingSha256: String,
+    val activityCount: Int,
+    val serviceCount: Int,
+    val receiverCount: Int,
+    val providerCount: Int,
+    val appStorageBytes: Long?,
+    val dataStorageBytes: Long?,
+    val cacheStorageBytes: Long?,
+    val standbyBucket: String?,
+    val foregroundTime7dMillis: Long?,
     val permissions: List<AppPermissionItem>,
     val categoriesGranted: Set<PermissionCategory>,
     val riskScore: Int,
@@ -67,6 +90,16 @@ data class AppPrivacyInfo(
             else -> "Low"
         }
 }
+
+data class PermissionSummaryGroup(
+    val permissionName: String,
+    val friendlyTitle: String,
+    val description: String,
+    val category: PermissionCategory,
+    val risk: PermissionRisk,
+    val appsGranted: List<AppPrivacyInfo>,
+    val appsDenied: List<AppPrivacyInfo>
+)
 
 object PermissionDashboardRepository {
 
@@ -94,14 +127,23 @@ object PermissionDashboardRepository {
         val usageGranted = hasUsageAccess(context)
         val now = System.currentTimeMillis()
         val thirtyDaysAgo = now - TimeUnit.DAYS.toMillis(30)
+        val sevenDaysAgo = now - TimeUnit.DAYS.toMillis(7)
 
-        val lastUsedMap: Map<String, Long> = if (usageGranted) {
-            val usm = context.getSystemService(Context.USAGE_STATS_SERVICE) as? UsageStatsManager
-            usm?.queryUsageStats(UsageStatsManager.INTERVAL_DAILY, thirtyDaysAgo, now)
-                ?.groupBy { it.packageName }
-                ?.mapValues { (_, stats) -> stats.maxOfOrNull { it.lastTimeUsed } ?: 0L }
-                .orEmpty()
-        } else emptyMap()
+        val usm = if (usageGranted) {
+            context.getSystemService(Context.USAGE_STATS_SERVICE) as? UsageStatsManager
+        } else null
+
+        val lastUsedMap: Map<String, Long> = usm?.queryUsageStats(
+            UsageStatsManager.INTERVAL_DAILY, thirtyDaysAgo, now
+        )?.groupBy { it.packageName }
+            ?.mapValues { (_, stats) -> stats.maxOfOrNull { it.lastTimeUsed } ?: 0L }
+            .orEmpty()
+
+        val fg7dMap: Map<String, Long> = usm?.queryUsageStats(
+            UsageStatsManager.INTERVAL_DAILY, sevenDaysAgo, now
+        )?.groupBy { it.packageName }
+            ?.mapValues { (_, stats) -> stats.sumOf { it.totalTimeInForeground } }
+            .orEmpty()
 
         val wifiMap = mutableMapOf<Int, Long>()
         val mobileMap = mutableMapOf<Int, Long>()
@@ -113,7 +155,20 @@ object PermissionDashboardRepository {
             }
         }
 
-        val packages = pm.getInstalledPackages(PackageManager.GET_PERMISSIONS)
+        val ssm = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && usageGranted) {
+            context.getSystemService(Context.STORAGE_STATS_SERVICE) as? StorageStatsManager
+        } else null
+
+        val flags = PackageManager.GET_PERMISSIONS or
+            PackageManager.GET_ACTIVITIES or
+            PackageManager.GET_SERVICES or
+            PackageManager.GET_RECEIVERS or
+            PackageManager.GET_PROVIDERS or
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) PackageManager.GET_SIGNING_CERTIFICATES else @Suppress("DEPRECATION") PackageManager.GET_SIGNATURES
+
+        val packages = runCatching { pm.getInstalledPackages(flags) }
+            .getOrElse { pm.getInstalledPackages(PackageManager.GET_PERMISSIONS) }
+
         packages.mapNotNull { pkgInfo ->
             val appInfo = pkgInfo.applicationInfo ?: return@mapNotNull null
             val isSystem = (appInfo.flags and ApplicationInfo.FLAG_SYSTEM) != 0
@@ -121,20 +176,18 @@ object PermissionDashboardRepository {
             val icon = runCatching { appInfo.loadIcon(pm) }.getOrNull()
 
             val requested = pkgInfo.requestedPermissions.orEmpty()
-            val flags = pkgInfo.requestedPermissionsFlags ?: IntArray(0)
+            val permFlags = pkgInfo.requestedPermissionsFlags ?: IntArray(0)
             val perms = requested.mapIndexed { index, perm ->
                 val shortName = perm.substringAfterLast('.')
-                val granted = index < flags.size &&
-                    (flags[index] and PackageInfo.REQUESTED_PERMISSION_GRANTED) != 0
-                val category = categorizePermission(perm)
-                val risk = assessRisk(shortName)
+                val granted = index < permFlags.size &&
+                    (permFlags[index] and PackageInfo.REQUESTED_PERMISSION_GRANTED) != 0
                 AppPermissionItem(
                     name = shortName,
                     friendlyTitle = friendlyTitle(shortName),
                     description = describePermission(shortName),
                     granted = granted,
-                    category = category,
-                    risk = risk
+                    category = categorizePermission(perm),
+                    risk = assessRisk(shortName)
                 )
             }
             val grantedPerms = perms.filter { it.granted }
@@ -142,13 +195,66 @@ object PermissionDashboardRepository {
             val riskScore = grantedPerms.sumOf { it.risk.weight }
             val lastUsed = lastUsedMap[pkgInfo.packageName]?.takeIf { it > 0L }
 
+            val versionCode = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                pkgInfo.longVersionCode
+            } else {
+                @Suppress("DEPRECATION")
+                pkgInfo.versionCode.toLong()
+            }
+
+            val apkPath = appInfo.sourceDir ?: ""
+            val apkSize = runCatching { File(apkPath).length() }.getOrDefault(0L)
+
+            val installer = resolveInstallerName(pm, pkgInfo.packageName)
+            val sha256 = extractSigningSha256(pkgInfo)
+
+            var appBytes: Long? = null
+            var dataBytes: Long? = null
+            var cacheBytes: Long? = null
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && ssm != null) {
+                runCatching {
+                    val storageStats = ssm.queryStatsForPackage(
+                        StorageManager.UUID_DEFAULT,
+                        pkgInfo.packageName,
+                        Process.myUserHandle()
+                    )
+                    appBytes = storageStats.appBytes
+                    dataBytes = storageStats.dataBytes
+                    cacheBytes = storageStats.cacheBytes
+                }
+            }
+
+            val standby = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P && pkgInfo.packageName == context.packageName) {
+                // getAppStandbyBucket() without args only returns current app; for others requires DUMP/system
+                standbyBucketLabel(usm?.appStandbyBucket)
+            } else null
+
             AppPrivacyInfo(
                 packageName = pkgInfo.packageName,
                 appName = appName,
-                versionName = pkgInfo.versionName ?: "",
+                versionName = pkgInfo.versionName ?: "—",
+                versionCode = versionCode,
+                targetSdk = appInfo.targetSdkVersion,
+                minSdk = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) appInfo.minSdkVersion else 0,
                 uid = appInfo.uid,
                 isSystemApp = isSystem,
                 icon = icon,
+                installerSource = installer,
+                firstInstallMillis = pkgInfo.firstInstallTime,
+                lastUpdateMillis = pkgInfo.lastUpdateTime,
+                apkSizeBytes = apkSize,
+                apkPath = apkPath,
+                dataDir = appInfo.dataDir ?: "",
+                signingSha256 = sha256,
+                activityCount = pkgInfo.activities?.size ?: 0,
+                serviceCount = pkgInfo.services?.size ?: 0,
+                receiverCount = pkgInfo.receivers?.size ?: 0,
+                providerCount = pkgInfo.providers?.size ?: 0,
+                appStorageBytes = appBytes,
+                dataStorageBytes = dataBytes,
+                cacheStorageBytes = cacheBytes,
+                standbyBucket = standby,
+                foregroundTime7dMillis = fg7dMap[pkgInfo.packageName],
                 permissions = perms,
                 categoriesGranted = grantedCategories,
                 riskScore = riskScore,
@@ -157,6 +263,76 @@ object PermissionDashboardRepository {
                 mobileBytes30d = if (usageGranted) mobileMap[appInfo.uid] ?: 0L else null
             )
         }.sortedBy { it.appName.lowercase(Locale.getDefault()) }
+    }
+
+    fun groupByPermission(apps: List<AppPrivacyInfo>): List<PermissionSummaryGroup> {
+        val map = mutableMapOf<String, MutableList<Pair<AppPrivacyInfo, AppPermissionItem>>>()
+        for (app in apps) {
+            for (perm in app.permissions) {
+                map.getOrPut(perm.name) { mutableListOf() }.add(app to perm)
+            }
+        }
+        return map.entries.map { (permName, pairs) ->
+            val sample = pairs.first().second
+            val granted = pairs.filter { it.second.granted }.map { it.first }
+                .sortedByDescending { it.lastUsedMillis ?: 0L }
+            val denied = pairs.filter { !it.second.granted }.map { it.first }
+                .sortedBy { it.appName.lowercase() }
+            PermissionSummaryGroup(
+                permissionName = permName,
+                friendlyTitle = sample.friendlyTitle,
+                description = sample.description,
+                category = sample.category,
+                risk = sample.risk,
+                appsGranted = granted,
+                appsDenied = denied
+            )
+        }.sortedWith(
+            compareByDescending<PermissionSummaryGroup> { it.risk.weight }
+                .thenByDescending { it.appsGranted.size }
+        )
+    }
+
+    private fun resolveInstallerName(pm: PackageManager, pkg: String): String {
+        val installerPkg = runCatching {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                pm.getInstallSourceInfo(pkg).installingPackageName
+            } else {
+                @Suppress("DEPRECATION")
+                pm.getInstallerPackageName(pkg)
+            }
+        }.getOrNull()
+
+        return when (installerPkg) {
+            "com.android.vending" -> "Google Play Store"
+            "org.fdroid.fdroid" -> "F-Droid"
+            "com.amazon.venezia" -> "Amazon Appstore"
+            "com.sec.android.app.samsungapps" -> "Samsung Galaxy Store"
+            null -> "Pre-installed / Sideloaded"
+            else -> installerPkg
+        }
+    }
+
+    private fun extractSigningSha256(pkgInfo: PackageInfo): String {
+        return runCatching {
+            val sigBytes = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                pkgInfo.signingInfo?.apkContentsSigners?.firstOrNull()?.toByteArray()
+            } else {
+                @Suppress("DEPRECATION")
+                pkgInfo.signatures?.firstOrNull()?.toByteArray()
+            } ?: return "Unavailable"
+            val digest = MessageDigest.getInstance("SHA-256").digest(sigBytes)
+            digest.joinToString(":") { "%02X".format(it) }
+        }.getOrDefault("Unavailable")
+    }
+
+    private fun standbyBucketLabel(bucket: Int?): String? = when (bucket) {
+        UsageStatsManager.STANDBY_BUCKET_ACTIVE -> "Active"
+        UsageStatsManager.STANDBY_BUCKET_WORKING_SET -> "Working Set"
+        UsageStatsManager.STANDBY_BUCKET_FREQUENT -> "Frequent"
+        UsageStatsManager.STANDBY_BUCKET_RARE -> "Rare"
+        45 -> "Restricted"
+        else -> null
     }
 
     @Suppress("DEPRECATION")
@@ -329,10 +505,24 @@ object PermissionDashboardRepository {
         "SCHEDULE_EXACT_ALARM" to "Schedules timers or reminders to fire at an exact wall-clock time."
     )
 
+    fun formatDateTime(millis: Long?): String {
+        if (millis == null || millis <= 0L) return "—"
+        val sdf = SimpleDateFormat("dd MMM yyyy, hh:mm a", Locale.getDefault())
+        return sdf.format(Date(millis))
+    }
+
     fun formatLastUsed(millis: Long?): String {
         if (millis == null || millis <= 0L) return "No recent activity"
         val sdf = SimpleDateFormat("dd MMM, hh:mm a", Locale.getDefault())
         return sdf.format(Date(millis))
+    }
+
+    fun formatDurationShort(millis: Long?): String {
+        if (millis == null || millis <= 0L) return "0m"
+        val totalMin = TimeUnit.MILLISECONDS.toMinutes(millis)
+        val hrs = totalMin / 60
+        val mins = totalMin % 60
+        return if (hrs > 0) "${hrs}h ${mins}m" else "${mins}m"
     }
 
     fun formatBytes(context: Context, bytes: Long?): String {

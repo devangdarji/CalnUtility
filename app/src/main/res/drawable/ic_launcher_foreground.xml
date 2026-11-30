@@ -4,7 +4,27 @@
     android:height="108dp"
     android:viewportWidth="108"
     android:viewportHeight="108">
+    <!-- Subtle rounded utility badge frame -->
     <path
-        android:fillColor="#FFFFFF"
-        android:pathData="M34,30 L74,30 C77.3,30 80,32.7 80,36 L80,72 C80,75.3 77.3,78 74,78 L34,78 C30.7,78 28,75.3 28,72 L28,36 C28,32.7 30.7,30 34,30 Z M36,38 L36,46 L72,46 L72,38 Z M38,54 L46,54 L46,62 L38,62 Z M50,54 L58,54 L58,62 L50,62 Z M62,54 L70,54 L70,62 L62,62 Z M38,66 L46,66 L46,72 L38,72 Z M50,66 L58,66 L58,72 L50,72 Z M62,66 L70,66 L70,72 L62,72 Z" />
+        android:fillColor="#DCEAE4"
+        android:pathData="M34,26 L74,26 C78.4,26 82,29.6 82,34 L82,74 C82,78.4 78.4,82 74,82 L34,82 C29.6,82 26,78.4 26,74 L26,34 C26,29.6 29.6,26 34,26 Z" />
+    <!-- Top-left: Plus (+) -->
+    <path
+        android:fillColor="#273B37"
+        android:pathData="M40,35 L43,35 L43,40 L48,40 L48,43 L43,43 L43,48 L40,48 L40,43 L35,43 L35,40 L40,40 Z" />
+    <!-- Top-right: Minus (−) -->
+    <path
+        android:fillColor="#273B37"
+        android:pathData="M60,40 L73,40 L73,43 L60,43 Z" />
+    <!-- Bottom-left: Equals (=) -->
+    <path
+        android:fillColor="#273B37"
+        android:pathData="M35,62 L48,62 L48,65 L35,65 Z M35,68 L48,68 L48,71 L35,71 Z" />
+    <!-- Bottom-right: Subtle compass/utility diamond needle -->
+    <path
+        android:fillColor="#3A7D68"
+        android:pathData="M66.5,56 L71.5,66.5 L66.5,77 L61.5,66.5 Z" />
+    <path
+        android:fillColor="#DCEAE4"
+        android:pathData="M66.5,64.8 A1.7,1.7 0 1,0 66.5,68.2 A1.7,1.7 0 1,0 66.5,64.8 Z" />
 </vector>

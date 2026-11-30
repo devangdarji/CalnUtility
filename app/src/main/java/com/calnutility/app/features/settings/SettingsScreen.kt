@@ -1,6 +1,7 @@
 package com.calnutility.app.features.settings
 
 import android.os.Build
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -15,6 +16,7 @@ import androidx.compose.material.icons.filled.Menu
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -29,8 +31,11 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.calnutility.app.core.data.CalcButtonShape
 import com.calnutility.app.core.data.UserSettings
+import com.calnutility.app.core.haptics.LocalHapticHelper
 import com.calnutility.app.core.theme.ThemeMode
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -40,15 +45,22 @@ fun SettingsScreen(
     onThemeModeChange: (ThemeMode) -> Unit,
     onDynamicColorChange: (Boolean) -> Unit,
     onHapticChange: (Boolean) -> Unit,
+    onSoundChange: (Boolean) -> Unit,
+    onButtonShapeChange: (CalcButtonShape) -> Unit,
     onStripTrackingChange: (Boolean) -> Unit,
     onOpenDrawer: () -> Unit
 ) {
+    val haptics = LocalHapticHelper.current
+
     Scaffold(
         topBar = {
             TopAppBar(
-                title = { Text("Settings") },
+                title = { Text("Settings", maxLines = 1, overflow = TextOverflow.Ellipsis) },
                 navigationIcon = {
-                    IconButton(onClick = onOpenDrawer) {
+                    IconButton(onClick = {
+                        haptics.tap()
+                        onOpenDrawer()
+                    }) {
                         Icon(Icons.Default.Menu, contentDescription = "Menu")
                     }
                 }
@@ -69,7 +81,10 @@ fun SettingsScreen(
                 ThemeMode.entries.forEachIndexed { idx, mode ->
                     SegmentedButton(
                         selected = settings.themeMode == mode,
-                        onClick = { onThemeModeChange(mode) },
+                        onClick = {
+                            haptics.tap()
+                            onThemeModeChange(mode)
+                        },
                         shape = SegmentedButtonDefaults.itemShape(idx, ThemeMode.entries.size)
                     ) {
                         Text(mode.name.lowercase().replaceFirstChar { it.uppercase() })
@@ -86,13 +101,39 @@ fun SettingsScreen(
                 )
             }
 
-            Text("Behavior", style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.primary)
+            Text("Calculator Button Shape", style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.primary)
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                CalcButtonShape.entries.forEach { shape ->
+                    FilterChip(
+                        selected = settings.calcButtonShape == shape,
+                        onClick = {
+                            haptics.tap()
+                            onButtonShapeChange(shape)
+                        },
+                        label = { Text(shape.label) }
+                    )
+                }
+            }
+
+            Text("Feedback & Behavior", style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.primary)
 
             SettingsToggleRow(
                 title = "Haptic Feedback",
-                subtitle = "Subtle vibration on calculator keys and leveler 0°",
+                subtitle = "Tactile vibration across calculator, compass, leveler, and buttons",
                 checked = settings.hapticFeedback,
                 onCheckedChange = onHapticChange
+            )
+
+            SettingsToggleRow(
+                title = "Alignment Tick Sound",
+                subtitle = "Play a crisp mechanical click when compass or leveler aligns",
+                checked = settings.soundFeedback,
+                onCheckedChange = onSoundChange
             )
 
             SettingsToggleRow(
@@ -114,12 +155,12 @@ fun SettingsScreen(
                     verticalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
                     Text(
-                        "CalnUtility v1.0.0",
+                        "CalnUtility v1.1.0",
                         style = MaterialTheme.typography.titleMedium,
                         fontWeight = FontWeight.Bold
                     )
                     Text(
-                        "All-in-one Android utility suite combining Calculator, Unit Converter, Date & Age, Time Zones, BMI, Compass, Bubble Leveler, Permission Dashboard, Open Link With, and Hindu & World Calendar.",
+                        "All-in-one Android utility suite: Calculator, Converter (Units, Timezone, BMI), Date & Age, Compass & Bubble Leveler, Calendar n Events, Open Link With, Privacy & App Inspector, and Screen Time Tracker.",
                         style = MaterialTheme.typography.bodyMedium
                     )
                     Text(

@@ -37,6 +37,7 @@ import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Text
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -50,6 +51,8 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.calnutility.app.CalnUtilityApp
 import com.calnutility.app.core.data.UserSettings
+import com.calnutility.app.core.haptics.LocalHapticHelper
+import com.calnutility.app.core.haptics.rememberHapticHelper
 import com.calnutility.app.core.theme.CalnUtilityTheme
 import com.calnutility.app.features.privacy.AppIconImage
 
@@ -73,15 +76,18 @@ class LinkRouterActivity : ComponentActivity() {
 
         setContent {
             val settings by prefs.settingsFlow.collectAsState(initial = UserSettings())
-            CalnUtilityTheme(
-                themeMode = settings.themeMode,
-                dynamicColor = settings.dynamicColor
-            ) {
-                LinkRouterSheet(
-                    rawUrl = rawUrl,
-                    defaultCleanUrl = settings.stripTrackingParamsByDefault,
-                    onDismiss = { finish() }
-                )
+            val haptics = rememberHapticHelper(enabled = settings.hapticFeedback)
+            CompositionLocalProvider(LocalHapticHelper provides haptics) {
+                CalnUtilityTheme(
+                    themeMode = settings.themeMode,
+                    dynamicColor = settings.dynamicColor
+                ) {
+                    LinkRouterSheet(
+                        rawUrl = rawUrl,
+                        defaultCleanUrl = settings.stripTrackingParamsByDefault,
+                        onDismiss = { finish() }
+                    )
+                }
             }
         }
     }

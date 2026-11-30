@@ -6,6 +6,7 @@ import android.graphics.Canvas
 import android.graphics.drawable.Drawable
 import android.net.Uri
 import android.provider.Settings
+import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -26,7 +27,10 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.automirrored.filled.Launch
 import androidx.compose.material.icons.automirrored.filled.OpenInNew
 import androidx.compose.material.icons.automirrored.filled.Sort
 import androidx.compose.material.icons.filled.Close
@@ -46,14 +50,15 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.PrimaryTabRow
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Tab
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
-import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -70,6 +75,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.calnutility.app.core.haptics.LocalHapticHelper
 
 private enum class PrivacyFilter(val label: String) {
     USER_APPS("User"),
@@ -83,8 +89,8 @@ private enum class PrivacyFilter(val label: String) {
 }
 
 private enum class PrivacySort(val label: String) {
-    NAME("Name (A–Z)"),
     RISK("Highest Risk"),
+    NAME("Name (A–Z)"),
     LAST_USED("Recently Used"),
     DATA_USAGE("Most Data (30d)")
 }
@@ -93,14 +99,20 @@ private enum class PrivacySort(val label: String) {
 @Composable
 fun PermissionDashboardScreen(onOpenDrawer: () -> Unit) {
     val context = LocalContext.current
+    val haptics = LocalHapticHelper.current
+
     var apps by remember { mutableStateOf<List<AppPrivacyInfo>>(emptyList()) }
     var loading by remember { mutableStateOf(true) }
+    var activeTab by remember { mutableIntStateOf(0) } // 0 = By App, 1 = By Permission
     var search by remember { mutableStateOf("") }
     var showSearchBar by remember { mutableStateOf(false) }
     var selectedFilter by remember { mutableStateOf(PrivacyFilter.USER_APPS) }
     var sortBy by remember { mutableStateOf(PrivacySort.RISK) }
     var showSortMenu by remember { mutableStateOf(false) }
-    var selectedApp by remember { mutableStateOf<AppPrivacyInfo?>(null) }
+
+    var inspectedApp by remember { mutableStateOf<AppPrivacyInfo?>(null) }
+    var inspectedPermission by remember { mutableStateOf<PermissionSummaryGroup?>(null) }
+
     var reloadTrigger by remember { mutableIntStateOf(0) }
     var hasUsageAccess by remember { mutableStateOf(PermissionDashboardRepository.hasUsageAccess(context)) }
     var hideUsageBanner by remember { mutableStateOf(false) }
@@ -110,6 +122,38 @@ fun PermissionDashboardScreen(onOpenDrawer: () -> Unit) {
         hasUsageAccess = PermissionDashboardRepository.hasUsageAccess(context)
         apps = PermissionDashboardRepository.loadApps(context)
         loading = false
+    }
+
+    // Full-screen App Inspector
+    inspectedApp?.let { app ->
+        BackHandler { inspectedApp = null }
+        FullScreenAppInspector(
+            app = app,
+            hasUsageAccess = hasUsageAccess,
+            onBack = {
+                haptics.tap()
+                inspectedApp = null
+            }
+        )
+        return
+    }
+
+    // Full-screen Permission Inspector
+    inspectedPermission?.let { group ->
+        BackHandler { inspectedPermission = null }
+        FullScreenPermissionInspector(
+            group = group,
+            hasUsageAccess = hasUsageAccess,
+            onBack = {
+                haptics.tap()
+                inspectedPermission = null
+            },
+            onOpenApp = { app ->
+                haptics.tap()
+                inspectedApp = app
+            }
+        )
+        return
     }
 
     val filteredApps = remember(apps, search, selectedFilter, sortBy) {
@@ -140,15 +184,30 @@ fun PermissionDashboardScreen(onOpenDrawer: () -> Unit) {
         }
     }
 
+    val permissionGroups = remember(apps, search) {
+        val grouped = PermissionDashboardRepository.groupByPermission(apps.filter { !it.isSystemApp })
+        if (search.isBlank()) grouped
+        else grouped.filter {
+            it.friendlyTitle.contains(search, ignoreCase = true) ||
+                it.permissionName.contains(search, ignoreCase = true) ||
+                it.description.contains(search, ignoreCase = true)
+        }
+    }
+
     Scaffold(
         topBar = {
             TopAppBar(
                 title = {
                     Column {
-                        Text("Privacy Dashboard")
+                        Text("Privacy & Apps", maxLines = 1, overflow = TextOverflow.Ellipsis)
                         if (!loading) {
+                            val sub = if (activeTab == 0) {
+                                "${filteredApps.size} apps • ${sortBy.label}"
+                            } else {
+                                "${permissionGroups.size} permissions"
+                            }
                             Text(
-                                "${filteredApps.size} apps • ${sortBy.label}",
+                                sub,
                                 style = MaterialTheme.typography.labelMedium,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
@@ -156,40 +215,53 @@ fun PermissionDashboardScreen(onOpenDrawer: () -> Unit) {
                     }
                 },
                 navigationIcon = {
-                    IconButton(onClick = onOpenDrawer) {
+                    IconButton(onClick = {
+                        haptics.tap()
+                        onOpenDrawer()
+                    }) {
                         Icon(Icons.Default.Menu, contentDescription = "Menu")
                     }
                 },
                 actions = {
                     IconButton(onClick = {
+                        haptics.tap()
                         showSearchBar = !showSearchBar
                         if (!showSearchBar) search = ""
                     }) {
                         Icon(
                             if (showSearchBar) Icons.Default.Close else Icons.Default.Search,
-                            contentDescription = "Search apps"
+                            contentDescription = "Search"
                         )
                     }
-                    Box {
-                        IconButton(onClick = { showSortMenu = true }) {
-                            Icon(Icons.AutoMirrored.Filled.Sort, contentDescription = "Sort")
-                        }
-                        DropdownMenu(
-                            expanded = showSortMenu,
-                            onDismissRequest = { showSortMenu = false }
-                        ) {
-                            PrivacySort.entries.forEach { option ->
-                                DropdownMenuItem(
-                                    text = { Text(option.label) },
-                                    onClick = {
-                                        sortBy = option
-                                        showSortMenu = false
-                                    }
-                                )
+                    if (activeTab == 0) {
+                        Box {
+                            IconButton(onClick = {
+                                haptics.tap()
+                                showSortMenu = true
+                            }) {
+                                Icon(Icons.AutoMirrored.Filled.Sort, contentDescription = "Sort")
+                            }
+                            DropdownMenu(
+                                expanded = showSortMenu,
+                                onDismissRequest = { showSortMenu = false }
+                            ) {
+                                PrivacySort.entries.forEach { option ->
+                                    DropdownMenuItem(
+                                        text = { Text(option.label) },
+                                        onClick = {
+                                            haptics.tap()
+                                            sortBy = option
+                                            showSortMenu = false
+                                        }
+                                    )
+                                }
                             }
                         }
                     }
-                    IconButton(onClick = { reloadTrigger++ }) {
+                    IconButton(onClick = {
+                        haptics.tap()
+                        reloadTrigger++
+                    }) {
                         Icon(Icons.Default.Refresh, contentDescription = "Refresh")
                     }
                 }
@@ -200,177 +272,284 @@ fun PermissionDashboardScreen(onOpenDrawer: () -> Unit) {
             modifier = Modifier
                 .fillMaxSize()
                 .padding(innerPadding)
-                .padding(horizontal = 12.dp),
-            verticalArrangement = Arrangement.spacedBy(6.dp)
         ) {
-            AnimatedVisibility(visible = showSearchBar) {
-                OutlinedTextField(
-                    value = search,
-                    onValueChange = { search = it },
-                    leadingIcon = { Icon(Icons.Default.Search, contentDescription = null) },
-                    placeholder = { Text("Search app name or package…") },
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth()
+            PrimaryTabRow(selectedTabIndex = activeTab) {
+                Tab(
+                    selected = activeTab == 0,
+                    onClick = {
+                        haptics.tap()
+                        activeTab = 0
+                    },
+                    text = { Text("By App") }
+                )
+                Tab(
+                    selected = activeTab == 1,
+                    onClick = {
+                        haptics.tap()
+                        activeTab = 1
+                    },
+                    text = { Text("By Permission") }
                 )
             }
 
-            if (!hasUsageAccess && !hideUsageBanner) {
-                Surface(
-                    shape = RoundedCornerShape(12.dp),
-                    color = MaterialTheme.colorScheme.tertiaryContainer.copy(alpha = 0.7f),
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Row(
-                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.SpaceBetween
+            Column(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(horizontal = 12.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                AnimatedVisibility(visible = showSearchBar) {
+                    OutlinedTextField(
+                        value = search,
+                        onValueChange = { search = it },
+                        leadingIcon = { Icon(Icons.Default.Search, contentDescription = null) },
+                        placeholder = {
+                            Text(
+                                if (activeTab == 0) "Search app name or package…"
+                                else "Search permission name or purpose…"
+                            )
+                        },
+                        singleLine = true,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(top = 6.dp)
+                    )
+                }
+
+                if (!hasUsageAccess && !hideUsageBanner) {
+                    Surface(
+                        shape = RoundedCornerShape(12.dp),
+                        color = MaterialTheme.colorScheme.tertiaryContainer.copy(alpha = 0.7f),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(top = 6.dp)
                     ) {
-                        Text(
-                            "Grant Usage Access for Last Used & Data MB",
-                            style = MaterialTheme.typography.labelMedium,
-                            modifier = Modifier.weight(1f)
-                        )
-                        TextButton(onClick = {
-                            context.startActivity(Intent(Settings.ACTION_USAGE_ACCESS_SETTINGS))
-                        }) {
-                            Text("Enable")
-                        }
-                        IconButton(
-                            onClick = { hideUsageBanner = true },
-                            modifier = Modifier.size(28.dp)
+                        Row(
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
                         ) {
-                            Icon(
-                                Icons.Default.Close,
-                                contentDescription = "Dismiss",
-                                modifier = Modifier.size(16.dp)
+                            Text(
+                                "Enable Usage Access for Last Used, Storage & Data",
+                                style = MaterialTheme.typography.labelMedium,
+                                modifier = Modifier.weight(1f)
+                            )
+                            TextButton(onClick = {
+                                context.startActivity(Intent(Settings.ACTION_USAGE_ACCESS_SETTINGS))
+                            }) {
+                                Text("Enable")
+                            }
+                            IconButton(
+                                onClick = { hideUsageBanner = true },
+                                modifier = Modifier.size(28.dp)
+                            ) {
+                                Icon(Icons.Default.Close, contentDescription = "Dismiss", modifier = Modifier.size(16.dp))
+                            }
+                        }
+                    }
+                }
+
+                if (activeTab == 0) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        PrivacyFilter.entries.forEach { filter ->
+                            FilterChip(
+                                selected = filter == selectedFilter,
+                                onClick = {
+                                    haptics.tap()
+                                    selectedFilter = filter
+                                },
+                                label = { Text(filter.label) }
                             )
                         }
                     }
                 }
-            }
 
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .horizontalScroll(rememberScrollState()),
-                horizontalArrangement = Arrangement.spacedBy(6.dp)
-            ) {
-                PrivacyFilter.entries.forEach { filter ->
-                    FilterChip(
-                        selected = filter == selectedFilter,
-                        onClick = { selectedFilter = filter },
-                        label = { Text(filter.label) }
-                    )
-                }
-            }
-
-            if (loading) {
-                Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                    CircularProgressIndicator()
-                }
-            } else {
-                LazyColumn(
-                    verticalArrangement = Arrangement.spacedBy(6.dp),
-                    modifier = Modifier.fillMaxSize()
-                ) {
-                    items(filteredApps, key = { it.packageName }) { app ->
-                        AppPrivacyRow(app = app, onClick = { selectedApp = app })
+                if (loading) {
+                    Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                        CircularProgressIndicator()
                     }
-                    item { Spacer(Modifier.height(12.dp)) }
+                } else if (activeTab == 0) {
+                    LazyColumn(
+                        verticalArrangement = Arrangement.spacedBy(6.dp),
+                        modifier = Modifier.fillMaxSize()
+                    ) {
+                        items(filteredApps, key = { it.packageName }) { app ->
+                            AppPrivacyRow(app = app, onClick = {
+                                haptics.tap()
+                                inspectedApp = app
+                            })
+                        }
+                        item { Spacer(Modifier.height(12.dp)) }
+                    }
+                } else {
+                    LazyColumn(
+                        verticalArrangement = Arrangement.spacedBy(6.dp),
+                        modifier = Modifier.fillMaxSize()
+                    ) {
+                        items(permissionGroups, key = { it.permissionName }) { group ->
+                            PermissionGroupRow(group = group, onClick = {
+                                haptics.tap()
+                                inspectedPermission = group
+                            })
+                        }
+                        item { Spacer(Modifier.height(12.dp)) }
+                    }
                 }
             }
         }
-    }
-
-    selectedApp?.let { app ->
-        AppPermissionDetailSheet(
-            app = app,
-            hasUsageAccess = hasUsageAccess,
-            onDismiss = { selectedApp = null }
-        )
     }
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun AppPermissionDetailSheet(
+private fun FullScreenAppInspector(
     app: AppPrivacyInfo,
     hasUsageAccess: Boolean,
-    onDismiss: () -> Unit
+    onBack: () -> Unit
 ) {
     val context = LocalContext.current
+    val haptics = LocalHapticHelper.current
     var grantedOnly by remember { mutableStateOf(true) }
-    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
 
     val displayedPermissions = remember(app, grantedOnly) {
         val list = if (grantedOnly) app.permissions.filter { it.granted } else app.permissions
         list.sortedWith(compareByDescending<AppPermissionItem> { it.granted }.thenByDescending { it.risk.weight })
     }
 
-    ModalBottomSheet(
-        onDismissRequest = onDismiss,
-        sheetState = sheetState
-    ) {
+    Scaffold(
+        topBar = {
+            TopAppBar(
+                title = { Text(app.appName, maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                navigationIcon = {
+                    IconButton(onClick = onBack) {
+                        Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back")
+                    }
+                }
+            )
+        }
+    ) { innerPadding ->
         Column(
             modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 20.dp, vertical = 6.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp)
+                .fillMaxSize()
+                .padding(innerPadding)
+                .verticalScroll(rememberScrollState())
+                .padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(14.dp)
         ) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                AppIconImage(app.icon, modifier = Modifier.size(44.dp))
-                Spacer(Modifier.width(12.dp))
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(app.appName, style = MaterialTheme.typography.titleLarge)
-                    Text(
-                        "${app.packageName} • v${app.versionName}",
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                }
-                RiskBadge(app.riskScore, app.riskLabel)
-            }
-
-            if (hasUsageAccess) {
-                Card(
-                    shape = RoundedCornerShape(14.dp),
-                    colors = CardDefaults.cardColors(
-                        containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f)
-                    ),
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Column(
-                        modifier = Modifier.padding(12.dp),
-                        verticalArrangement = Arrangement.spacedBy(2.dp)
-                    ) {
-                        Text(
-                            "Last used: ${PermissionDashboardRepository.formatLastUsed(app.lastUsedMillis)}",
-                            style = MaterialTheme.typography.bodyMedium
-                        )
-                        Text(
-                            "30d Data: Wi-Fi ${PermissionDashboardRepository.formatBytes(context, app.wifiBytes30d)} • Mobile ${PermissionDashboardRepository.formatBytes(context, app.mobileBytes30d)}",
-                            style = MaterialTheme.typography.bodyMedium
-                        )
-                    }
-                }
-            }
-
-            Button(
-                onClick = {
-                    val intent = Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS).apply {
-                        data = Uri.fromParts("package", app.packageName, null)
-                    }
-                    context.startActivity(intent)
-                },
-                modifier = Modifier.fillMaxWidth()
+            // Identity Header Card
+            Card(
+                shape = RoundedCornerShape(20.dp),
+                colors = CardDefaults.cardColors(
+                    containerColor = MaterialTheme.colorScheme.surfaceContainerHigh
+                )
             ) {
-                Icon(Icons.AutoMirrored.Filled.OpenInNew, contentDescription = null)
-                Spacer(Modifier.width(8.dp))
-                Text("Open System App Info & Revoke")
+                Column(
+                    modifier = Modifier.padding(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        AppIconImage(app.icon, modifier = Modifier.size(54.dp))
+                        Spacer(Modifier.width(14.dp))
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(app.appName, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
+                            Text(app.packageName, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            Text("v${app.versionName} (${app.versionCode})", style = MaterialTheme.typography.labelMedium)
+                        }
+                        RiskBadge(app.riskScore, app.riskLabel)
+                    }
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Button(
+                            onClick = {
+                                haptics.tap()
+                                val intent = Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS).apply {
+                                    data = Uri.fromParts("package", app.packageName, null)
+                                }
+                                context.startActivity(intent)
+                            },
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            Icon(Icons.AutoMirrored.Filled.OpenInNew, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Spacer(Modifier.width(6.dp))
+                            Text("App Info", maxLines = 1)
+                        }
+
+                        val launchIntent = remember(app.packageName) {
+                            context.packageManager.getLaunchIntentForPackage(app.packageName)
+                        }
+                        if (launchIntent != null) {
+                            OutlinedButton(
+                                onClick = {
+                                    haptics.tap()
+                                    context.startActivity(launchIntent)
+                                },
+                                modifier = Modifier.weight(1f)
+                            ) {
+                                Icon(Icons.AutoMirrored.Filled.Launch, contentDescription = null, modifier = Modifier.size(18.dp))
+                                Spacer(Modifier.width(6.dp))
+                                Text("Open App", maxLines = 1)
+                            }
+                        }
+                    }
+                }
             }
 
+            // Usage, Network & Storage Card
+            Card(shape = RoundedCornerShape(20.dp), modifier = Modifier.fillMaxWidth()) {
+                Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Text("Usage, Storage & Network", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                    if (hasUsageAccess) {
+                        InfoRow("Last Used", PermissionDashboardRepository.formatLastUsed(app.lastUsedMillis))
+                        InfoRow("Foreground Time (7d)", PermissionDashboardRepository.formatDurationShort(app.foregroundTime7dMillis))
+                        InfoRow("Wi-Fi Data (30d)", PermissionDashboardRepository.formatBytes(context, app.wifiBytes30d))
+                        InfoRow("Mobile Data (30d)", PermissionDashboardRepository.formatBytes(context, app.mobileBytes30d))
+                        if (app.appStorageBytes != null) {
+                            InfoRow("App Code Size", PermissionDashboardRepository.formatBytes(context, app.appStorageBytes))
+                            InfoRow("User Data Size", PermissionDashboardRepository.formatBytes(context, app.dataStorageBytes))
+                            InfoRow("Cache Size", PermissionDashboardRepository.formatBytes(context, app.cacheStorageBytes))
+                        }
+                        app.standbyBucket?.let { InfoRow("Battery Standby Bucket", it) }
+                    } else {
+                        Text(
+                            "Grant Usage Access in Privacy Dashboard to view Last Used, Foreground Time, App/Data/Cache Storage, and 30d Network usage.",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                }
+            }
+
+            // Developer & Package Technical Info Card
+            Card(shape = RoundedCornerShape(20.dp), modifier = Modifier.fillMaxWidth()) {
+                Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Text("Developer & Package Info", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                    InfoRow("Installer Source", app.installerSource)
+                    InfoRow("Target SDK / Min SDK", "API ${app.targetSdk} / API ${app.minSdk}")
+                    InfoRow("App Type", if (app.isSystemApp) "System App" else "User Installed")
+                    InfoRow("UID", app.uid.toString())
+                    InfoRow("APK Size", PermissionDashboardRepository.formatBytes(context, app.apkSizeBytes))
+                    InfoRow("Installed On", PermissionDashboardRepository.formatDateTime(app.firstInstallMillis))
+                    InfoRow("Last Updated", PermissionDashboardRepository.formatDateTime(app.lastUpdateMillis))
+                    InfoRow(
+                        "Components",
+                        "${app.activityCount} Act • ${app.serviceCount} Svc • ${app.receiverCount} Rec • ${app.providerCount} Prov"
+                    )
+                    Text("Signing Cert (SHA-256)", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Text(app.signingSha256, style = MaterialTheme.typography.labelMedium)
+                    Text("APK Path", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Text(app.apkPath, style = MaterialTheme.typography.labelMedium)
+                }
+            }
+
+            // Permissions Section
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
@@ -378,7 +557,8 @@ private fun AppPermissionDetailSheet(
             ) {
                 Text(
                     "Permissions (${app.permissions.count { it.granted }}/${app.permissions.size})",
-                    style = MaterialTheme.typography.titleMedium
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.Bold
                 )
                 Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     FilterChip(
@@ -394,56 +574,225 @@ private fun AppPermissionDetailSheet(
                 }
             }
 
-            LazyColumn(modifier = Modifier.height(340.dp)) {
-                items(displayedPermissions) { perm ->
-                    Column(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(vertical = 8.dp),
-                        verticalArrangement = Arrangement.spacedBy(4.dp)
-                    ) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically
+            if (displayedPermissions.isEmpty()) {
+                Text(
+                    "No permissions in this view.",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            } else {
+                displayedPermissions.forEach { perm ->
+                    Card(shape = RoundedCornerShape(16.dp), modifier = Modifier.fillMaxWidth()) {
+                        Column(
+                            modifier = Modifier.padding(14.dp),
+                            verticalArrangement = Arrangement.spacedBy(4.dp)
                         ) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text(
+                                    perm.friendlyTitle,
+                                    style = MaterialTheme.typography.titleMedium,
+                                    fontWeight = FontWeight.SemiBold,
+                                    modifier = Modifier.weight(1f)
+                                )
+                                val statusColor = if (perm.granted) {
+                                    when (perm.risk) {
+                                        PermissionRisk.HIGH -> Color(0xFFC62828)
+                                        PermissionRisk.MEDIUM -> Color(0xFFEF6C00)
+                                        PermissionRisk.NORMAL -> MaterialTheme.colorScheme.primary
+                                    }
+                                } else MaterialTheme.colorScheme.onSurfaceVariant
+                                Text(
+                                    text = if (perm.granted) "Granted • ${perm.risk.label}" else "Denied",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    fontWeight = FontWeight.Bold,
+                                    color = statusColor
+                                )
+                            }
+                            Text(perm.description, style = MaterialTheme.typography.bodyMedium)
                             Text(
-                                text = perm.friendlyTitle,
-                                style = MaterialTheme.typography.titleMedium,
-                                fontWeight = FontWeight.SemiBold,
-                                modifier = Modifier.weight(1f)
-                            )
-                            val statusColor = if (perm.granted) {
-                                when (perm.risk) {
-                                    PermissionRisk.HIGH -> Color(0xFFC62828)
-                                    PermissionRisk.MEDIUM -> Color(0xFFEF6C00)
-                                    PermissionRisk.NORMAL -> MaterialTheme.colorScheme.primary
-                                }
-                            } else MaterialTheme.colorScheme.onSurfaceVariant
-
-                            Text(
-                                text = if (perm.granted) "Granted • ${perm.risk.label}" else "Denied",
+                                "${perm.category.label} • ${perm.name}",
                                 style = MaterialTheme.typography.labelMedium,
-                                fontWeight = FontWeight.Bold,
-                                color = statusColor
+                                color = MaterialTheme.colorScheme.outline
                             )
                         }
-                        Text(
-                            text = perm.description,
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                        Text(
-                            text = "${perm.category.label} • ${perm.name}",
-                            style = MaterialTheme.typography.labelMedium,
-                            color = MaterialTheme.colorScheme.outline
-                        )
                     }
-                    HorizontalDivider()
                 }
             }
-            Spacer(Modifier.height(10.dp))
+            Spacer(Modifier.height(16.dp))
         }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun FullScreenPermissionInspector(
+    group: PermissionSummaryGroup,
+    hasUsageAccess: Boolean,
+    onBack: () -> Unit,
+    onOpenApp: (AppPrivacyInfo) -> Unit
+) {
+    var showGranted by remember { mutableStateOf(true) }
+    val appsToShow = if (showGranted) group.appsGranted else group.appsDenied
+
+    Scaffold(
+        topBar = {
+            TopAppBar(
+                title = { Text(group.friendlyTitle, maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                navigationIcon = {
+                    IconButton(onClick = onBack) {
+                        Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back")
+                    }
+                }
+            )
+        }
+    ) { innerPadding ->
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(innerPadding)
+                .padding(horizontal = 16.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            Card(
+                shape = RoundedCornerShape(20.dp),
+                colors = CardDefaults.cardColors(
+                    containerColor = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.5f)
+                )
+            ) {
+                Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Text(group.category.label, style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary)
+                        Text("Risk: ${group.risk.label}", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold)
+                    }
+                    Text(group.description, style = MaterialTheme.typography.bodyLarge)
+                    Text(
+                        "Android ID: ${group.permissionName}",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    if (!hasUsageAccess) {
+                        Text(
+                            "Note: Grant Usage Access to see when each app was last active.",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.tertiary
+                        )
+                    } else {
+                        Text(
+                            "Note: Android restricts per-permission sensor timestamps to the OS Privacy Dashboard; showing each app's latest active time.",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                }
+            }
+
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                FilterChip(
+                    selected = showGranted,
+                    onClick = { showGranted = true },
+                    label = { Text("Granted (${group.appsGranted.size})") }
+                )
+                FilterChip(
+                    selected = !showGranted,
+                    onClick = { showGranted = false },
+                    label = { Text("Denied (${group.appsDenied.size})") }
+                )
+            }
+
+            LazyColumn(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                items(appsToShow, key = { it.packageName }) { app ->
+                    Card(
+                        shape = RoundedCornerShape(16.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable { onOpenApp(app) }
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(12.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            AppIconImage(app.icon, modifier = Modifier.size(36.dp))
+                            Spacer(Modifier.width(12.dp))
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(app.appName, style = MaterialTheme.typography.titleMedium)
+                                Text(
+                                    if (hasUsageAccess) "Last active: ${PermissionDashboardRepository.formatLastUsed(app.lastUsedMillis)}"
+                                    else app.packageName,
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun PermissionGroupRow(group: PermissionSummaryGroup, onClick: () -> Unit) {
+    Card(
+        shape = RoundedCornerShape(16.dp),
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable(onClick = onClick)
+    ) {
+        Column(
+            modifier = Modifier.padding(14.dp),
+            verticalArrangement = Arrangement.spacedBy(4.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    group.friendlyTitle,
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.SemiBold,
+                    modifier = Modifier.weight(1f)
+                )
+                Text(
+                    "${group.appsGranted.size} apps • ${group.risk.label}",
+                    style = MaterialTheme.typography.labelMedium,
+                    fontWeight = FontWeight.Bold,
+                    color = when (group.risk) {
+                        PermissionRisk.HIGH -> Color(0xFFC62828)
+                        PermissionRisk.MEDIUM -> Color(0xFFEF6C00)
+                        PermissionRisk.NORMAL -> MaterialTheme.colorScheme.primary
+                    }
+                )
+            }
+            Text(
+                group.description,
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis
+            )
+        }
+    }
+}
+
+@Composable
+private fun InfoRow(label: String, value: String) {
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.SpaceBetween
+    ) {
+        Text(label, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        Spacer(Modifier.width(12.dp))
+        Text(value, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Medium)
     }
 }
 
