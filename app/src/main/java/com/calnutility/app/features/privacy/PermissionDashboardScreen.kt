@@ -1,20 +1,17 @@
 package com.calnutility.app.features.privacy
 
 import android.content.Intent
-import android.graphics.Bitmap
-import android.graphics.Canvas
-import android.graphics.drawable.Drawable
 import android.net.Uri
 import android.provider.Settings
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -34,17 +31,19 @@ import androidx.compose.material.icons.automirrored.filled.Launch
 import androidx.compose.material.icons.automirrored.filled.OpenInNew
 import androidx.compose.material.icons.automirrored.filled.Sort
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.FilterList
 import androidx.compose.material.icons.filled.Menu
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Search
-import androidx.compose.material.icons.filled.Security
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.Checkbox
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -70,29 +69,29 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.calnutility.app.core.haptics.LocalHapticHelper
-
-private enum class PrivacyFilter(val label: String) {
-    USER_APPS("User"),
-    ALL("All"),
-    HIGH_RISK("High Risk"),
-    INTERNET("Internet"),
-    SENSORS("Sensors"),
-    LOCATION("Location"),
-    CAMERA("Camera"),
-    MICROPHONE("Mic")
-}
+import com.calnutility.app.core.ui.AppIconImage
 
 private enum class PrivacySort(val label: String) {
     RISK("Highest Risk"),
     NAME("Name (A–Z)"),
     LAST_USED("Recently Used"),
     DATA_USAGE("Most Data (30d)")
+}
+
+private data class MultiFilterState(
+    val includeSystemApps: Boolean = false,
+    val highRiskOnly: Boolean = false,
+    val requiredCategories: Set<PermissionCategory> = emptySet()
+) {
+    val activeCount: Int
+        get() = (if (includeSystemApps) 1 else 0) +
+            (if (highRiskOnly) 1 else 0) +
+            requiredCategories.size
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -103,10 +102,12 @@ fun PermissionDashboardScreen(onOpenDrawer: () -> Unit) {
 
     var apps by remember { mutableStateOf<List<AppPrivacyInfo>>(emptyList()) }
     var loading by remember { mutableStateOf(true) }
-    var activeTab by remember { mutableIntStateOf(0) } // 0 = By App, 1 = By Permission
+    var activeTab by remember { mutableIntStateOf(0) }
     var search by remember { mutableStateOf("") }
     var showSearchBar by remember { mutableStateOf(false) }
-    var selectedFilter by remember { mutableStateOf(PrivacyFilter.USER_APPS) }
+
+    var filterState by remember { mutableStateOf(MultiFilterState()) }
+    var showFilterDropdown by remember { mutableStateOf(false) }
     var sortBy by remember { mutableStateOf(PrivacySort.RISK) }
     var showSortMenu by remember { mutableStateOf(false) }
 
@@ -124,7 +125,6 @@ fun PermissionDashboardScreen(onOpenDrawer: () -> Unit) {
         loading = false
     }
 
-    // Full-screen App Inspector
     inspectedApp?.let { app ->
         BackHandler { inspectedApp = null }
         FullScreenAppInspector(
@@ -138,7 +138,6 @@ fun PermissionDashboardScreen(onOpenDrawer: () -> Unit) {
         return
     }
 
-    // Full-screen Permission Inspector
     inspectedPermission?.let { group ->
         BackHandler { inspectedPermission = null }
         FullScreenPermissionInspector(
@@ -156,22 +155,16 @@ fun PermissionDashboardScreen(onOpenDrawer: () -> Unit) {
         return
     }
 
-    val filteredApps = remember(apps, search, selectedFilter, sortBy) {
+    val filteredApps = remember(apps, search, filterState, sortBy) {
         val base = apps.filter { app ->
-            val matchesFilter = when (selectedFilter) {
-                PrivacyFilter.USER_APPS -> !app.isSystemApp
-                PrivacyFilter.ALL -> true
-                PrivacyFilter.HIGH_RISK -> app.riskScore >= 8
-                PrivacyFilter.INTERNET -> PermissionCategory.INTERNET in app.categoriesGranted
-                PrivacyFilter.SENSORS -> PermissionCategory.SENSORS in app.categoriesGranted
-                PrivacyFilter.LOCATION -> PermissionCategory.LOCATION in app.categoriesGranted
-                PrivacyFilter.CAMERA -> PermissionCategory.CAMERA in app.categoriesGranted
-                PrivacyFilter.MICROPHONE -> PermissionCategory.MICROPHONE in app.categoriesGranted
-            }
-            val matchesQuery = search.isBlank() ||
+            val sysOk = filterState.includeSystemApps || !app.isSystemApp
+            val riskOk = !filterState.highRiskOnly || app.riskScore >= 8
+            val catOk = filterState.requiredCategories.isEmpty() ||
+                filterState.requiredCategories.all { it in app.categoriesGranted }
+            val queryOk = search.isBlank() ||
                 app.appName.contains(search, ignoreCase = true) ||
                 app.packageName.contains(search, ignoreCase = true)
-            matchesFilter && matchesQuery
+            sysOk && riskOk && catOk && queryOk
         }
 
         when (sortBy) {
@@ -184,8 +177,9 @@ fun PermissionDashboardScreen(onOpenDrawer: () -> Unit) {
         }
     }
 
-    val permissionGroups = remember(apps, search) {
-        val grouped = PermissionDashboardRepository.groupByPermission(apps.filter { !it.isSystemApp })
+    val permissionGroups = remember(apps, search, filterState.includeSystemApps) {
+        val scopeApps = if (filterState.includeSystemApps) apps else apps.filter { !it.isSystemApp }
+        val grouped = PermissionDashboardRepository.groupByPermission(scopeApps)
         if (search.isBlank()) grouped
         else grouped.filter {
             it.friendlyTitle.contains(search, ignoreCase = true) ||
@@ -247,7 +241,7 @@ fun PermissionDashboardScreen(onOpenDrawer: () -> Unit) {
                             ) {
                                 PrivacySort.entries.forEach { option ->
                                     DropdownMenuItem(
-                                        text = { Text(option.label) },
+                                        text = { Text(if (sortBy == option) "✓ ${option.label}" else option.label) },
                                         onClick = {
                                             haptics.tap()
                                             sortBy = option
@@ -349,22 +343,101 @@ fun PermissionDashboardScreen(onOpenDrawer: () -> Unit) {
                     }
                 }
 
-                if (activeTab == 0) {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .horizontalScroll(rememberScrollState()),
-                        horizontalArrangement = Arrangement.spacedBy(6.dp)
-                    ) {
-                        PrivacyFilter.entries.forEach { filter ->
-                            FilterChip(
-                                selected = filter == selectedFilter,
+                // Non-scrollable Multi-Select Filter Dropdown Bar
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(top = 4.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Box {
+                        FilledTonalButton(onClick = {
+                            haptics.tap()
+                            showFilterDropdown = true
+                        }) {
+                            Icon(Icons.Default.FilterList, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Spacer(Modifier.width(6.dp))
+                            Text(
+                                if (filterState.activeCount == 0) "Filters (User Apps)"
+                                else "Filters (${filterState.activeCount} active)"
+                            )
+                        }
+                        DropdownMenu(
+                            expanded = showFilterDropdown,
+                            onDismissRequest = { showFilterDropdown = false }
+                        ) {
+                            DropdownMenuItem(
+                                text = {
+                                    Row(verticalAlignment = Alignment.CenterVertically) {
+                                        Checkbox(
+                                            checked = filterState.includeSystemApps,
+                                            onCheckedChange = null
+                                        )
+                                        Spacer(Modifier.width(8.dp))
+                                        Text("Include System Apps")
+                                    }
+                                },
                                 onClick = {
                                     haptics.tap()
-                                    selectedFilter = filter
-                                },
-                                label = { Text(filter.label) }
+                                    filterState = filterState.copy(includeSystemApps = !filterState.includeSystemApps)
+                                }
                             )
+                            DropdownMenuItem(
+                                text = {
+                                    Row(verticalAlignment = Alignment.CenterVertically) {
+                                        Checkbox(
+                                            checked = filterState.highRiskOnly,
+                                            onCheckedChange = null
+                                        )
+                                        Spacer(Modifier.width(8.dp))
+                                        Text("High Risk Only")
+                                    }
+                                },
+                                onClick = {
+                                    haptics.tap()
+                                    filterState = filterState.copy(highRiskOnly = !filterState.highRiskOnly)
+                                }
+                            )
+                            HorizontalDivider()
+                            PermissionCategory.entries.filter { it != PermissionCategory.OTHER }.forEach { cat ->
+                                val checked = cat in filterState.requiredCategories
+                                DropdownMenuItem(
+                                    text = {
+                                        Row(verticalAlignment = Alignment.CenterVertically) {
+                                            Checkbox(checked = checked, onCheckedChange = null)
+                                            Spacer(Modifier.width(8.dp))
+                                            Text("Has ${cat.label}")
+                                        }
+                                    },
+                                    onClick = {
+                                        haptics.tap()
+                                        val next = if (checked) filterState.requiredCategories - cat
+                                        else filterState.requiredCategories + cat
+                                        filterState = filterState.copy(requiredCategories = next)
+                                    }
+                                )
+                            }
+                            if (filterState.activeCount > 0) {
+                                HorizontalDivider()
+                                DropdownMenuItem(
+                                    text = { Text("Reset All Filters", color = MaterialTheme.colorScheme.error) },
+                                    onClick = {
+                                        haptics.tap()
+                                        filterState = MultiFilterState()
+                                        showFilterDropdown = false
+                                    }
+                                )
+                            }
+                        }
+                    }
+
+                    if (filterState.activeCount > 0) {
+                        TextButton(onClick = {
+                            haptics.tap()
+                            filterState = MultiFilterState()
+                        }) {
+                            Text("Clear")
                         }
                     }
                 }
@@ -405,7 +478,7 @@ fun PermissionDashboardScreen(onOpenDrawer: () -> Unit) {
     }
 }
 
-@OptIn(ExperimentalMaterial3Api::class)
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
 private fun FullScreenAppInspector(
     app: AppPrivacyInfo,
@@ -415,6 +488,11 @@ private fun FullScreenAppInspector(
     val context = LocalContext.current
     val haptics = LocalHapticHelper.current
     var grantedOnly by remember { mutableStateOf(true) }
+    var nativeAbis by remember { mutableStateOf<List<String>?>(null) }
+
+    LaunchedEffect(app.apkPath) {
+        nativeAbis = PermissionDashboardRepository.readNativeAbis(app.apkPath)
+    }
 
     val displayedPermissions = remember(app, grantedOnly) {
         val list = if (grantedOnly) app.permissions.filter { it.granted } else app.permissions
@@ -441,24 +519,21 @@ private fun FullScreenAppInspector(
                 .padding(16.dp),
             verticalArrangement = Arrangement.spacedBy(14.dp)
         ) {
-            // Identity Header Card
             Card(
                 shape = RoundedCornerShape(20.dp),
-                colors = CardDefaults.cardColors(
-                    containerColor = MaterialTheme.colorScheme.surfaceContainerHigh
-                )
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerHigh)
             ) {
                 Column(
                     modifier = Modifier.padding(16.dp),
                     verticalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
-                        AppIconImage(app.icon, modifier = Modifier.size(54.dp))
+                        AppIconImage(app.icon, cacheKey = app.packageName, modifier = Modifier.size(54.dp))
                         Spacer(Modifier.width(14.dp))
                         Column(modifier = Modifier.weight(1f)) {
                             Text(app.appName, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
                             Text(app.packageName, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                            Text("v${app.versionName} (${app.versionCode})", style = MaterialTheme.typography.labelMedium)
+                            Text("v${app.versionName} (${app.versionCode}) • ${app.appCategoryLabel}", style = MaterialTheme.typography.labelMedium)
                         }
                         RiskBadge(app.riskScore, app.riskLabel)
                     }
@@ -502,7 +577,32 @@ private fun FullScreenAppInspector(
                 }
             }
 
-            // Usage, Network & Storage Card
+            // Security & Manifest Insights (App Manager / Exodus inspired)
+            Card(shape = RoundedCornerShape(20.dp), modifier = Modifier.fillMaxWidth()) {
+                Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text("Security & Surface Insights", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                    InfoRow("Exported Components", "${app.exportedComponentCount} (exposed entry points)")
+                    InfoRow(
+                        "Native Libraries (ABI)",
+                        nativeAbis?.let { if (it.isEmpty()) "Pure Java / Kotlin" else it.joinToString(", ") } ?: "Scanning…"
+                    )
+                    if (app.securityFlags.isNotEmpty()) {
+                        FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                            app.securityFlags.forEach { flag ->
+                                Box(
+                                    modifier = Modifier
+                                        .clip(RoundedCornerShape(8.dp))
+                                        .background(MaterialTheme.colorScheme.secondaryContainer)
+                                        .padding(horizontal = 8.dp, vertical = 4.dp)
+                                ) {
+                                    Text(flag, style = MaterialTheme.typography.labelMedium)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
             Card(shape = RoundedCornerShape(20.dp), modifier = Modifier.fillMaxWidth()) {
                 Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     Text("Usage, Storage & Network", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
@@ -516,10 +616,9 @@ private fun FullScreenAppInspector(
                             InfoRow("User Data Size", PermissionDashboardRepository.formatBytes(context, app.dataStorageBytes))
                             InfoRow("Cache Size", PermissionDashboardRepository.formatBytes(context, app.cacheStorageBytes))
                         }
-                        app.standbyBucket?.let { InfoRow("Battery Standby Bucket", it) }
                     } else {
                         Text(
-                            "Grant Usage Access in Privacy Dashboard to view Last Used, Foreground Time, App/Data/Cache Storage, and 30d Network usage.",
+                            "Grant Usage Access in Privacy Dashboard to view Last Used, Foreground Time, Storage/Cache sizes, and 30d Network usage.",
                             style = MaterialTheme.typography.bodyMedium,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
@@ -527,7 +626,6 @@ private fun FullScreenAppInspector(
                 }
             }
 
-            // Developer & Package Technical Info Card
             Card(shape = RoundedCornerShape(20.dp), modifier = Modifier.fillMaxWidth()) {
                 Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     Text("Developer & Package Info", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
@@ -535,7 +633,7 @@ private fun FullScreenAppInspector(
                     InfoRow("Target SDK / Min SDK", "API ${app.targetSdk} / API ${app.minSdk}")
                     InfoRow("App Type", if (app.isSystemApp) "System App" else "User Installed")
                     InfoRow("UID", app.uid.toString())
-                    InfoRow("APK Size", PermissionDashboardRepository.formatBytes(context, app.apkSizeBytes))
+                    InfoRow("Base APK Size", "${PermissionDashboardRepository.formatBytes(context, app.apkSizeBytes)}${if (app.splitCount > 0) " (+${app.splitCount} splits)" else ""}")
                     InfoRow("Installed On", PermissionDashboardRepository.formatDateTime(app.firstInstallMillis))
                     InfoRow("Last Updated", PermissionDashboardRepository.formatDateTime(app.lastUpdateMillis))
                     InfoRow(
@@ -549,7 +647,6 @@ private fun FullScreenAppInspector(
                 }
             }
 
-            // Permissions Section
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
@@ -677,19 +774,12 @@ private fun FullScreenPermissionInspector(
                         style = MaterialTheme.typography.labelMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
-                    if (!hasUsageAccess) {
-                        Text(
-                            "Note: Grant Usage Access to see when each app was last active.",
-                            style = MaterialTheme.typography.labelMedium,
-                            color = MaterialTheme.colorScheme.tertiary
-                        )
-                    } else {
-                        Text(
-                            "Note: Android restricts per-permission sensor timestamps to the OS Privacy Dashboard; showing each app's latest active time.",
-                            style = MaterialTheme.typography.labelMedium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                    }
+                    Text(
+                        if (!hasUsageAccess) "Grant Usage Access to see when each app was last active."
+                        else "Note: Android locks per-permission hardware timestamps to the OS Privacy Dashboard; showing each app's latest active time.",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
                 }
             }
 
@@ -720,7 +810,7 @@ private fun FullScreenPermissionInspector(
                                 .padding(12.dp),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
-                            AppIconImage(app.icon, modifier = Modifier.size(36.dp))
+                            AppIconImage(app.icon, cacheKey = app.packageName, modifier = Modifier.size(36.dp))
                             Spacer(Modifier.width(12.dp))
                             Column(modifier = Modifier.weight(1f)) {
                                 Text(app.appName, style = MaterialTheme.typography.titleMedium)
@@ -813,7 +903,7 @@ private fun AppPrivacyRow(app: AppPrivacyInfo, onClick: () -> Unit) {
                 .padding(horizontal = 12.dp, vertical = 10.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            AppIconImage(app.icon, modifier = Modifier.size(38.dp))
+            AppIconImage(app.icon, cacheKey = app.packageName, modifier = Modifier.size(38.dp))
             Spacer(Modifier.width(12.dp))
             Column(modifier = Modifier.weight(1f)) {
                 Row(
@@ -892,25 +982,5 @@ private fun RiskBadge(score: Int, label: String) {
             fontWeight = FontWeight.Bold,
             color = textColor
         )
-    }
-}
-
-@Composable
-fun AppIconImage(drawable: Drawable?, modifier: Modifier = Modifier) {
-    val bitmap = remember(drawable) {
-        drawable?.let {
-            val w = it.intrinsicWidth.coerceAtLeast(1)
-            val h = it.intrinsicHeight.coerceAtLeast(1)
-            val bmp = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
-            val canvas = Canvas(bmp)
-            it.setBounds(0, 0, canvas.width, canvas.height)
-            it.draw(canvas)
-            bmp.asImageBitmap()
-        }
-    }
-    if (bitmap != null) {
-        Image(bitmap = bitmap, contentDescription = null, modifier = modifier)
-    } else {
-        Icon(Icons.Default.Security, contentDescription = null, modifier = modifier)
     }
 }

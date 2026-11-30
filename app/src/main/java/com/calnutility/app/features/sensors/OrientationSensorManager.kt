@@ -14,6 +14,10 @@ import androidx.compose.runtime.State
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.ui.platform.LocalContext
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import kotlin.math.abs
 import kotlin.math.atan2
 import kotlin.math.cos
 import kotlin.math.roundToInt
@@ -22,10 +26,10 @@ import kotlin.math.sqrt
 
 data class OrientationState(
     val azimuthDegrees: Float = 0f,
-    // Pure gravity-derived angles (unaffected by magnetic interference)
     val surfaceRollDeg: Float = 0f,
     val surfacePitchDeg: Float = 0f,
     val verticalTiltDeg: Float = 0f,
+    val isHeldVertically: Boolean = false,
     val magneticStrengthUt: Float = 0f,
     val accuracy: Int = SensorManager.SENSOR_STATUS_ACCURACY_HIGH,
     val hasRotationSensor: Boolean = true,
@@ -35,9 +39,10 @@ data class OrientationState(
 @Composable
 fun rememberOrientationState(): State<OrientationState> {
     val context = LocalContext.current
+    val lifecycleOwner = LocalLifecycleOwner.current
     val state = remember { mutableStateOf(OrientationState()) }
 
-    DisposableEffect(context) {
+    DisposableEffect(context, lifecycleOwner) {
         val sensorManager = context.getSystemService(Context.SENSOR_SERVICE) as SensorManager
         val rotationSensor = sensorManager.getDefaultSensor(Sensor.TYPE_ROTATION_VECTOR)
         val gravitySensor = sensorManager.getDefaultSensor(Sensor.TYPE_GRAVITY)
@@ -60,29 +65,39 @@ fun rememberOrientationState(): State<OrientationState> {
         var smoothPitch = 0f
         var smoothVertical = 0f
         var initializedGravity = false
+        var currentNy = 0f
 
         fun updateCompassFromMatrix() {
-            @Suppress("DEPRECATION")
-            val displayRotation = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-                context.display?.rotation ?: Surface.ROTATION_0
+            // Switch to upright coordinate remapping when phone is held vertically in hand
+            // so pointing forward while standing never hits gimbal lock!
+            val upright = abs(currentNy) > 0.72f
+            if (upright) {
+                // Phone upright: camera (-Z) points forward into the horizon
+                SensorManager.remapCoordinateSystem(
+                    rotationMatrix, SensorManager.AXIS_X, SensorManager.AXIS_Z, adjustedMatrix
+                )
             } else {
-                (context.getSystemService(Context.WINDOW_SERVICE) as WindowManager)
-                    .defaultDisplay.rotation
-            }
-
-            when (displayRotation) {
-                Surface.ROTATION_90 -> SensorManager.remapCoordinateSystem(
-                    rotationMatrix, SensorManager.AXIS_Y, SensorManager.AXIS_MINUS_X, adjustedMatrix
-                )
-                Surface.ROTATION_180 -> SensorManager.remapCoordinateSystem(
-                    rotationMatrix, SensorManager.AXIS_MINUS_X, SensorManager.AXIS_MINUS_Y, adjustedMatrix
-                )
-                Surface.ROTATION_270 -> SensorManager.remapCoordinateSystem(
-                    rotationMatrix, SensorManager.AXIS_MINUS_Y, SensorManager.AXIS_X, adjustedMatrix
-                )
-                else -> SensorManager.remapCoordinateSystem(
-                    rotationMatrix, SensorManager.AXIS_X, SensorManager.AXIS_Y, adjustedMatrix
-                )
+                @Suppress("DEPRECATION")
+                val displayRotation = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                    context.display?.rotation ?: Surface.ROTATION_0
+                } else {
+                    (context.getSystemService(Context.WINDOW_SERVICE) as WindowManager)
+                        .defaultDisplay.rotation
+                }
+                when (displayRotation) {
+                    Surface.ROTATION_90 -> SensorManager.remapCoordinateSystem(
+                        rotationMatrix, SensorManager.AXIS_Y, SensorManager.AXIS_MINUS_X, adjustedMatrix
+                    )
+                    Surface.ROTATION_180 -> SensorManager.remapCoordinateSystem(
+                        rotationMatrix, SensorManager.AXIS_MINUS_X, SensorManager.AXIS_MINUS_Y, adjustedMatrix
+                    )
+                    Surface.ROTATION_270 -> SensorManager.remapCoordinateSystem(
+                        rotationMatrix, SensorManager.AXIS_MINUS_Y, SensorManager.AXIS_X, adjustedMatrix
+                    )
+                    else -> SensorManager.remapCoordinateSystem(
+                        rotationMatrix, SensorManager.AXIS_X, SensorManager.AXIS_Y, adjustedMatrix
+                    )
+                }
             }
 
             SensorManager.getOrientation(adjustedMatrix, orientationAngles)
@@ -98,23 +113,24 @@ fun rememberOrientationState(): State<OrientationState> {
             }
             val smoothAzimuthDeg = ((Math.toDegrees(atan2(smoothSin, smoothCos)).toFloat()) + 360f) % 360f
 
-            state.value = state.value.copy(azimuthDegrees = smoothAzimuthDeg)
+            state.value = state.value.copy(
+                azimuthDegrees = smoothAzimuthDeg,
+                isHeldVertically = upright
+            )
         }
 
         fun updateLevelFromGravity(gx: Float, gy: Float, gz: Float) {
-            // Pure accelerometer/gravity tilt angles (resistant to magnetic tricks)
             val norm = sqrt(gx * gx + gy * gy + gz * gz).coerceAtLeast(0.001f)
             val nx = gx / norm
             val ny = gy / norm
             val nz = gz / norm
+            currentNy = ny
 
-            // Flat surface: roll (left-right X), pitch (front-back Y)
             val rawRoll = Math.toDegrees(atan2(-nx.toDouble(), sqrt((ny * ny + nz * nz).toDouble()))).toFloat()
             val rawPitch = Math.toDegrees(atan2(ny.toDouble(), sqrt((nx * nx + nz * nz).toDouble()))).toFloat()
-            // Vertical plumb: how far off from upright 90° (when holding phone vertically)
             val rawVertical = Math.toDegrees(atan2(nx.toDouble(), ny.toDouble())).toFloat()
 
-            val alpha = 0.2f
+            val alpha = 0.22f
             if (!initializedGravity) {
                 smoothRoll = rawRoll
                 smoothPitch = rawPitch
@@ -123,7 +139,11 @@ fun rememberOrientationState(): State<OrientationState> {
             } else {
                 smoothRoll += alpha * (rawRoll - smoothRoll)
                 smoothPitch += alpha * (rawPitch - smoothPitch)
-                smoothVertical += alpha * (rawVertical - smoothVertical)
+                // Handle +-180 wraparound cleanly for vertical tilt
+                var vDiff = rawVertical - smoothVertical
+                while (vDiff > 180f) vDiff -= 360f
+                while (vDiff < -180f) vDiff += 360f
+                smoothVertical = ((smoothVertical + alpha * vDiff + 540f) % 360f) - 180f
             }
 
             state.value = state.value.copy(
@@ -180,29 +200,47 @@ fun rememberOrientationState(): State<OrientationState> {
             }
         }
 
-        if (rotationSensor != null) {
-            sensorManager.registerListener(listener, rotationSensor, SensorManager.SENSOR_DELAY_GAME)
-        } else if (accelSensor != null && magnetSensor != null) {
-            sensorManager.registerListener(listener, accelSensor, SensorManager.SENSOR_DELAY_GAME)
-            sensorManager.registerListener(listener, magnetSensor, SensorManager.SENSOR_DELAY_GAME)
-        } else {
-            state.value = state.value.copy(hasRotationSensor = false)
+        fun registerAll() {
+            if (rotationSensor != null) {
+                sensorManager.registerListener(listener, rotationSensor, SensorManager.SENSOR_DELAY_GAME)
+            } else if (accelSensor != null && magnetSensor != null) {
+                sensorManager.registerListener(listener, accelSensor, SensorManager.SENSOR_DELAY_GAME)
+                sensorManager.registerListener(listener, magnetSensor, SensorManager.SENSOR_DELAY_GAME)
+            } else {
+                state.value = state.value.copy(hasRotationSensor = false)
+            }
+
+            if (gravitySensor != null) {
+                sensorManager.registerListener(listener, gravitySensor, SensorManager.SENSOR_DELAY_GAME)
+            } else if (accelSensor != null) {
+                sensorManager.registerListener(listener, accelSensor, SensorManager.SENSOR_DELAY_GAME)
+            } else {
+                state.value = state.value.copy(hasGravitySensor = false)
+            }
+
+            if (magnetSensor != null) {
+                sensorManager.registerListener(listener, magnetSensor, SensorManager.SENSOR_DELAY_UI)
+            }
         }
 
-        if (gravitySensor != null) {
-            sensorManager.registerListener(listener, gravitySensor, SensorManager.SENSOR_DELAY_GAME)
-        } else if (accelSensor != null) {
-            sensorManager.registerListener(listener, accelSensor, SensorManager.SENSOR_DELAY_GAME)
-        } else {
-            state.value = state.value.copy(hasGravitySensor = false)
+        fun unregisterAll() {
+            sensorManager.unregisterListener(listener)
         }
 
-        if (magnetSensor != null) {
-            sensorManager.registerListener(listener, magnetSensor, SensorManager.SENSOR_DELAY_UI)
+        val lifecycleObserver = LifecycleEventObserver { _, event ->
+            when (event) {
+                Lifecycle.Event.ON_RESUME -> registerAll()
+                Lifecycle.Event.ON_PAUSE -> unregisterAll()
+                else -> Unit
+            }
         }
+
+        registerAll()
+        lifecycleOwner.lifecycle.addObserver(lifecycleObserver)
 
         onDispose {
-            sensorManager.unregisterListener(listener)
+            lifecycleOwner.lifecycle.removeObserver(lifecycleObserver)
+            unregisterAll()
         }
     }
 

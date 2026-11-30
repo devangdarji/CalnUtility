@@ -1,13 +1,16 @@
 package com.calnutility.app.features.screentime
 
 import android.Manifest
+import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.os.Build
 import android.provider.Settings
+import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
@@ -24,8 +27,10 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.OpenInNew
 import androidx.compose.material.icons.filled.Menu
 import androidx.compose.material.icons.filled.NotificationsActive
 import androidx.compose.material.icons.filled.Refresh
@@ -36,6 +41,7 @@ import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -57,20 +63,68 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import com.calnutility.app.core.haptics.LocalHapticHelper
-import com.calnutility.app.features.privacy.AppIconImage
+import com.calnutility.app.core.ui.AppIconImage
 import com.calnutility.app.features.privacy.PermissionDashboardRepository
 import java.util.concurrent.TimeUnit
 import kotlin.math.roundToInt
+
+private val piePalette = listOf(
+    Color(0xFF1B6B52),
+    Color(0xFF1565C0),
+    Color(0xFFE65100),
+    Color(0xFF6A1B9A),
+    Color(0xFFC62828),
+    Color(0xFF78909C)
+)
+
+private fun openNativeDigitalWellbeing(context: Context) {
+    val pm = context.packageManager
+    val candidates = listOf(
+        "com.google.android.apps.wellbeing",
+        "com.samsung.android.forest",
+        "com.miui.greenguard",
+        "com.coloros.digitalwellbeing",
+        "com.oplus.digitalwellbeing",
+        "com.vivo.familycare"
+    )
+    for (pkg in candidates) {
+        val intent = pm.getLaunchIntentForPackage(pkg)
+        if (intent != null) {
+            context.startActivity(intent)
+            return
+        }
+    }
+    // Search installed packages matching wellbeing / screentime
+    val matchedPkg = runCatching {
+        pm.getInstalledApplications(0).firstOrNull { app ->
+            val p = app.packageName.lowercase()
+            p.contains("wellbeing") || p.contains("greenguard") || p.contains("screentime")
+        }?.packageName
+    }.getOrNull()
+    val matchedIntent = matchedPkg?.let { pm.getLaunchIntentForPackage(it) }
+    if (matchedIntent != null) {
+        context.startActivity(matchedIntent)
+        return
+    }
+    runCatching {
+        context.startActivity(Intent("android.settings.DIGITAL_WELLBEING_SETTINGS"))
+    }.onFailure {
+        Toast.makeText(context, "Opening Usage Access settings…", Toast.LENGTH_SHORT).show()
+        context.startActivity(Intent(Settings.ACTION_USAGE_ACCESS_SETTINGS))
+    }
+}
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -157,7 +211,7 @@ fun ScreenTimeScreen(
                         )
                         Text("Usage Access Required", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
                         Text(
-                            "Android locks Digital Wellbeing's private database, so CalnUtility reads your screen time directly from Android's UsageStats system API once you grant Usage Access.",
+                            "Grant Usage Access so CalnUtility can compute your screen time, pie chart breakdown, app open counts, and limit alerts.",
                             style = MaterialTheme.typography.bodyMedium
                         )
                         Button(
@@ -169,7 +223,15 @@ fun ScreenTimeScreen(
                         ) {
                             Text("Grant Usage Access")
                         }
-                        OutlinedButton(onClick = { reloadTrigger++ }) {
+                        OutlinedButton(onClick = {
+                            haptics.tap()
+                            openNativeDigitalWellbeing(context)
+                        }, modifier = Modifier.fillMaxWidth()) {
+                            Icon(Icons.AutoMirrored.Filled.OpenInNew, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Spacer(Modifier.width(6.dp))
+                            Text("Open Digital Wellbeing")
+                        }
+                        TextButton(onClick = { reloadTrigger++ }) {
                             Text("I've Granted It — Refresh")
                         }
                     }
@@ -230,17 +292,46 @@ fun ScreenTimeScreen(
                                 style = MaterialTheme.typography.displayLarge,
                                 fontWeight = FontWeight.Bold
                             )
+                            Text(
+                                text = "${data.todayTotalOpens} app opens • ${data.todayUnlocks} unlocks",
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
                             LinearProgressIndicator(
                                 progress = { progress },
                                 color = if (overLimit) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary,
                                 modifier = Modifier.fillMaxWidth()
                             )
-                            Text(
-                                text = if (overLimit) "Daily limit reached!"
-                                else "${ScreenTimeRepository.formatDuration(limitMillis - data.todayTotalMillis)} remaining before alert",
-                                style = MaterialTheme.typography.bodyMedium
-                            )
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text(
+                                    text = if (overLimit) "Daily limit reached!"
+                                    else "${ScreenTimeRepository.formatDuration(limitMillis - data.todayTotalMillis)} remaining",
+                                    style = MaterialTheme.typography.labelLarge
+                                )
+                                FilledTonalButton(onClick = {
+                                    haptics.tap()
+                                    openNativeDigitalWellbeing(context)
+                                }) {
+                                    Icon(Icons.AutoMirrored.Filled.OpenInNew, contentDescription = null, modifier = Modifier.size(16.dp))
+                                    Spacer(Modifier.width(6.dp))
+                                    Text("Digital Wellbeing")
+                                }
+                            }
                         }
+                    }
+                }
+
+                // Pie Chart breakdown of Today's Screen Time
+                if (data.todayApps.isNotEmpty() && data.todayTotalMillis > 0L) {
+                    item {
+                        ScreenTimePieChartCard(
+                            totalMillis = data.todayTotalMillis,
+                            apps = data.todayApps
+                        )
                     }
                 }
 
@@ -289,7 +380,7 @@ fun ScreenTimeScreen(
                                 .padding(12.dp),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
-                            AppIconImage(entry.icon, modifier = Modifier.size(38.dp))
+                            AppIconImage(entry.icon, cacheKey = entry.packageName, modifier = Modifier.size(38.dp))
                             Spacer(Modifier.width(12.dp))
                             Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                                 Row(
@@ -364,14 +455,14 @@ fun ScreenTimeScreen(
                     )
                     Slider(
                         value = sliderMin.toFloat(),
-                        onValueChange = { sliderMin = ((it / 30f).roundToInt() * 30).coerceIn(30, 600) },
-                        valueRange = 30f..600f
+                        onValueChange = { sliderMin = ((it / 15f).roundToInt() * 15).coerceIn(15, 600) },
+                        valueRange = 15f..600f
                     )
                     Row(
                         modifier = Modifier.horizontalScroll(rememberScrollState()),
                         horizontalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
-                        listOf(120, 180, 240, 360).forEach { mins ->
+                        listOf(60, 120, 180, 240, 360).forEach { mins ->
                             FilterChip(
                                 selected = sliderMin == mins,
                                 onClick = { sliderMin = mins },
@@ -443,6 +534,98 @@ fun ScreenTimeScreen(
 }
 
 @Composable
+private fun ScreenTimePieChartCard(
+    totalMillis: Long,
+    apps: List<AppUsageEntry>
+) {
+    val top5 = apps.take(5)
+    val topSum = top5.sumOf { it.totalMillis }
+    val othersMillis = (totalMillis - topSum).coerceAtLeast(0L)
+    val slices = buildList {
+        top5.forEachIndexed { idx, app ->
+            add(Triple(app.appName, app.totalMillis, piePalette[idx % piePalette.size]))
+        }
+        if (othersMillis > 0L) {
+            add(Triple("Others", othersMillis, piePalette[5]))
+        }
+    }
+
+    Card(
+        shape = RoundedCornerShape(20.dp),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerHigh),
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            Text("Usage Share (Pie Chart)", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(16.dp)
+            ) {
+                Box(modifier = Modifier.size(132.dp), contentAlignment = Alignment.Center) {
+                    Canvas(modifier = Modifier.fillMaxSize()) {
+                        val strokeW = 24.dp.toPx()
+                        val diameter = size.minDimension - strokeW
+                        val topLeft = Offset(strokeW / 2f, strokeW / 2f)
+                        var startAngle = -90f
+                        slices.forEach { (_, millis, color) ->
+                            val sweep = (millis.toFloat() / totalMillis.toFloat()) * 360f
+                            if (sweep > 0.5f) {
+                                drawArc(
+                                    color = color,
+                                    startAngle = startAngle,
+                                    sweepAngle = sweep,
+                                    useCenter = false,
+                                    topLeft = topLeft,
+                                    size = Size(diameter, diameter),
+                                    style = Stroke(width = strokeW, cap = StrokeCap.Butt)
+                                )
+                                startAngle += sweep
+                            }
+                        }
+                    }
+                    Text(
+                        ScreenTimeRepository.formatDuration(totalMillis),
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.Bold
+                    )
+                }
+
+                Column(
+                    modifier = Modifier.weight(1f),
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    slices.forEach { (name, millis, color) ->
+                        val pct = ((millis.toDouble() / totalMillis.toDouble()) * 100.0).roundToInt()
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Box(
+                                modifier = Modifier
+                                    .size(10.dp)
+                                    .clip(CircleShape)
+                                    .background(color)
+                            )
+                            Spacer(Modifier.width(8.dp))
+                            Text(
+                                text = name,
+                                style = MaterialTheme.typography.bodySmall,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f)
+                            )
+                            Text(
+                                text = "$pct%",
+                                style = MaterialTheme.typography.labelMedium,
+                                fontWeight = FontWeight.Bold
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
 private fun WeeklyUsageChart(bars: List<DailyUsageBar>) {
     val maxVal = bars.maxOfOrNull { it.totalMillis }?.coerceAtLeast(1L) ?: 1L
     val primary = MaterialTheme.colorScheme.primary
@@ -458,7 +641,7 @@ private fun WeeklyUsageChart(bars: List<DailyUsageBar>) {
             Canvas(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(110.dp)
+                    .height(100.dp)
             ) {
                 val barCount = bars.size.coerceAtLeast(1)
                 val slotWidth = size.width / barCount
@@ -472,7 +655,7 @@ private fun WeeklyUsageChart(bars: List<DailyUsageBar>) {
                         color = if (idx == bars.lastIndex) primary else secondary,
                         topLeft = Offset(x, y),
                         size = Size(barWidth, barHeight),
-                        cornerRadius = CornerRadius(12f, 12f)
+                        cornerRadius = androidx.compose.ui.geometry.CornerRadius(12f, 12f)
                     )
                 }
             }

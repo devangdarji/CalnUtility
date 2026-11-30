@@ -3,15 +3,14 @@ package com.calnutility.app.features.screentime
 import android.app.usage.UsageEvents
 import android.app.usage.UsageStatsManager
 import android.content.Context
-import android.content.pm.PackageManager
 import android.graphics.drawable.Drawable
+import android.os.PowerManager
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
 import java.io.File
-import java.time.Instant
 import java.time.LocalDate
 import java.time.ZoneId
 import java.time.format.TextStyle
@@ -35,6 +34,8 @@ data class DailyUsageBar(
 
 data class ScreenTimeSummary(
     val todayTotalMillis: Long,
+    val todayTotalOpens: Int,
+    val todayUnlocks: Int,
     val todayApps: List<AppUsageEntry>,
     val weeklyBars: List<DailyUsageBar>
 )
@@ -50,6 +51,7 @@ object ScreenTimeRepository {
 
     private val json = Json { ignoreUnknownKeys = true }
     private const val LIMITS_FILE = "app_time_limits.json"
+    private val ignoredPackages = setOf("android", "com.android.systemui")
 
     fun loadAppLimits(context: Context): List<AppTimeLimit> {
         val f = File(context.filesDir, LIMITS_FILE)
@@ -65,23 +67,23 @@ object ScreenTimeRepository {
 
     suspend fun loadSummary(context: Context): ScreenTimeSummary = withContext(Dispatchers.IO) {
         val usm = context.getSystemService(Context.USAGE_STATS_SERVICE) as? UsageStatsManager
-            ?: return@withContext ScreenTimeSummary(0L, emptyList(), emptyList())
+            ?: return@withContext ScreenTimeSummary(0L, 0, 0, emptyList(), emptyList())
         val pm = context.packageManager
+        val powerManager = context.getSystemService(Context.POWER_SERVICE) as? PowerManager
+        val isScreenOnNow = powerManager?.isInteractive ?: true
 
         val zone = ZoneId.systemDefault()
         val today = LocalDate.now(zone)
         val now = System.currentTimeMillis()
         val todayStart = today.atStartOfDay(zone).toInstant().toEpochMilli()
 
-        val todayMap = queryDayForegroundUsage(usm, todayStart, now)
-        val todayTotal = todayMap.values.sumOf { it.totalMillis }
+        val todayData = querySingleForegroundDay(usm, todayStart, now, isToday = true, isScreenOnNow = isScreenOnNow)
+        val todayTotal = todayData.appStats.values.sumOf { it.totalMillis }
+        val todayOpens = todayData.appStats.values.sumOf { it.launches }
 
-        val todayApps = todayMap.entries
-            .filter { it.value.totalMillis >= 10_000L } // 10s+ to keep list meaningful
+        val todayApps = todayData.appStats.entries
+            .filter { it.value.totalMillis >= 10_000L }
             .mapNotNull { (pkg, acc) ->
-                if (pkg == context.packageName && acc.totalMillis < 60_000L) {
-                    // keep visible if significant
-                }
                 val appInfo = runCatching { pm.getApplicationInfo(pkg, 0) }.getOrNull() ?: return@mapNotNull null
                 val name = runCatching { appInfo.loadLabel(pm).toString() }.getOrDefault(pkg)
                 val icon = runCatching { appInfo.loadIcon(pm) }.getOrNull()
@@ -100,16 +102,19 @@ object ScreenTimeRepository {
             val d = today.minusDays(daysAgo.toLong())
             val start = d.atStartOfDay(zone).toInstant().toEpochMilli()
             val end = if (daysAgo == 0) now else d.plusDays(1).atStartOfDay(zone).toInstant().toEpochMilli()
-            val map = if (daysAgo == 0) todayMap else queryDayForegroundUsage(usm, start, end)
+            val dayResult = if (daysAgo == 0) todayData
+            else querySingleForegroundDay(usm, start, end, isToday = false, isScreenOnNow = false)
             DailyUsageBar(
                 date = d,
                 dayLabel = d.dayOfWeek.getDisplayName(TextStyle.SHORT, Locale.getDefault()),
-                totalMillis = map.values.sumOf { it.totalMillis }
+                totalMillis = dayResult.appStats.values.sumOf { it.totalMillis }
             )
         }
 
         ScreenTimeSummary(
             todayTotalMillis = todayTotal,
+            todayTotalOpens = todayOpens,
+            todayUnlocks = todayData.unlocks,
             todayApps = todayApps,
             weeklyBars = bars
         )
@@ -121,50 +126,86 @@ object ScreenTimeRepository {
         var launches: Int = 0
     )
 
+    private data class DayQueryResult(
+        val appStats: Map<String, UsageAcc>,
+        val unlocks: Int
+    )
+
+    /**
+     * Tracks a SINGLE active foreground app at a time and closes sessions immediately when the screen
+     * turns off or keyguard locks — preventing overlapping/multi-activity double-counting (e.g. 34h bug).
+     */
     @Suppress("DEPRECATION")
-    private fun queryDayForegroundUsage(
+    private fun querySingleForegroundDay(
         usm: UsageStatsManager,
         startMillis: Long,
-        endMillis: Long
-    ): Map<String, UsageAcc> {
+        endMillis: Long,
+        isToday: Boolean,
+        isScreenOnNow: Boolean
+    ): DayQueryResult {
         val result = mutableMapOf<String, UsageAcc>()
-        val activeStart = mutableMapOf<String, Long>()
-        val events = runCatching { usm.queryEvents(startMillis, endMillis) }.getOrNull() ?: return result
+        val events = runCatching { usm.queryEvents(startMillis, endMillis) }.getOrNull()
+            ?: return DayQueryResult(result, 0)
         val event = UsageEvents.Event()
+
+        var currentPkg: String? = null
+        var currentStart = 0L
+        var unlocks = 0
+
+        fun closeCurrent(atMillis: Long) {
+            val pkg = currentPkg ?: return
+            if (atMillis > currentStart && pkg !in ignoredPackages) {
+                val delta = (atMillis - currentStart).coerceAtMost(TimeUnit.HOURS.toMillis(6))
+                val acc = result.getOrPut(pkg) { UsageAcc() }
+                acc.totalMillis += delta
+                if (atMillis > acc.lastUsed) acc.lastUsed = atMillis
+            }
+            currentPkg = null
+            currentStart = 0L
+        }
 
         while (events.hasNextEvent()) {
             events.getNextEvent(event)
-            val pkg = event.packageName ?: continue
-            val acc = result.getOrPut(pkg) { UsageAcc() }
+            val pkg = event.packageName
+            val ts = event.timeStamp
 
             when (event.eventType) {
+                UsageEvents.Event.SCREEN_NON_INTERACTIVE,
+                UsageEvents.Event.KEYGUARD_SHOWN -> {
+                    closeCurrent(ts)
+                }
+                UsageEvents.Event.KEYGUARD_HIDDEN -> {
+                    unlocks++
+                }
                 UsageEvents.Event.ACTIVITY_RESUMED,
                 UsageEvents.Event.MOVE_TO_FOREGROUND -> {
-                    if (!activeStart.containsKey(pkg)) {
-                        activeStart[pkg] = event.timeStamp
-                        acc.launches++
+                    if (pkg != null && pkg !in ignoredPackages) {
+                        if (currentPkg != pkg) {
+                            closeCurrent(ts)
+                            currentPkg = pkg
+                            currentStart = ts
+                            val acc = result.getOrPut(pkg) { UsageAcc() }
+                            acc.launches++
+                            if (ts > acc.lastUsed) acc.lastUsed = ts
+                        }
+                    } else {
+                        closeCurrent(ts)
                     }
-                    if (event.timeStamp > acc.lastUsed) acc.lastUsed = event.timeStamp
                 }
                 UsageEvents.Event.ACTIVITY_PAUSED,
                 UsageEvents.Event.MOVE_TO_BACKGROUND -> {
-                    val started = activeStart.remove(pkg)
-                    if (started != null && event.timeStamp > started) {
-                        acc.totalMillis += (event.timeStamp - started)
+                    if (pkg != null && pkg == currentPkg) {
+                        closeCurrent(ts)
                     }
-                    if (event.timeStamp > acc.lastUsed) acc.lastUsed = event.timeStamp
                 }
             }
         }
 
-        // Close any currently open foreground app up to endMillis
-        for ((pkg, started) in activeStart) {
-            if (endMillis > started) {
-                val acc = result.getOrPut(pkg) { UsageAcc() }
-                acc.totalMillis += (endMillis - started)
-            }
+        if (isToday && isScreenOnNow && currentPkg != null) {
+            closeCurrent(endMillis)
         }
-        return result
+
+        return DayQueryResult(result, unlocks)
     }
 
     fun formatDuration(millis: Long): String {

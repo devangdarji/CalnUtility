@@ -9,7 +9,6 @@ import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.foundation.Canvas
-import androidx.compose.foundation.Image
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -45,6 +44,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
@@ -56,27 +56,32 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.clipPath
 import androidx.compose.ui.graphics.drawscope.rotate
-import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.text.TextMeasurer
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.drawText
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import com.calnutility.app.R
 import com.calnutility.app.core.haptics.LocalHapticHelper
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.util.Locale
 import kotlin.math.PI
 import kotlin.math.abs
+import kotlin.math.cos
+import kotlin.math.exp
 import kotlin.math.roundToInt
 import kotlin.math.sin
 import kotlin.math.sqrt
@@ -84,18 +89,19 @@ import kotlin.math.sqrt
 private val AlignedGreen = Color(0xFF2ED17A)
 
 /**
- * Generates a crisp, subtle quartz-style mechanical tick sound using AudioTrack.
+ * Generates a warm, crisp mechanical watch-detent click (no harsh sine beep).
  */
 @Composable
-private fun rememberMechanicalTickPlayer(): () -> Unit {
+private fun rememberWatchClickPlayer(): () -> Unit {
     val pcmSamples = remember {
         val sampleRate = 44100
-        val count = (sampleRate * 0.010).toInt() // 10ms crisp tick
+        val count = (sampleRate * 0.008).toInt() // 8ms tactile click
         ShortArray(count) { i ->
             val t = i.toDouble() / sampleRate
-            val env = kotlin.math.exp(-t * 480.0)
-            val wave = sin(2.0 * PI * 2100.0 * t) + 0.4 * sin(2.0 * PI * 4200.0 * t)
-            (wave * env * 13000.0).toInt().coerceIn(Short.MIN_VALUE.toInt(), Short.MAX_VALUE.toInt()).toShort()
+            val env = exp(-t * 650.0)
+            // Low-mid wood/detent transient + crisp harmonic
+            val wave = 0.7 * sin(2.0 * PI * 720.0 * t) + 0.3 * sin(2.0 * PI * 1550.0 * t)
+            (wave * env * 18000.0).toInt().coerceIn(Short.MIN_VALUE.toInt(), Short.MAX_VALUE.toInt()).toShort()
         }
     }
 
@@ -123,7 +129,7 @@ private fun rememberMechanicalTickPlayer(): () -> Unit {
                         .build()
                     track.write(pcmSamples, 0, pcmSamples.size)
                     track.play()
-                    Thread.sleep(24)
+                    Thread.sleep(22)
                     track.stop()
                     track.release()
                 }
@@ -137,14 +143,21 @@ private fun rememberMechanicalTickPlayer(): () -> Unit {
 fun CompassAndLevelScreen(
     initialTab: Int = 0,
     soundDefault: Boolean = true,
+    keepScreenOn: Boolean = true,
     onOpenDrawer: () -> Unit
 ) {
     val haptics = LocalHapticHelper.current
+    val view = LocalView.current
     var selectedTab by remember { mutableIntStateOf(initialTab) }
     var soundEnabled by remember { mutableStateOf(soundDefault) }
     var showCalibDialog by remember { mutableStateOf(false) }
     val orientation by rememberOrientationState()
-    val playTick = rememberMechanicalTickPlayer()
+    val playTick = rememberWatchClickPlayer()
+
+    DisposableEffect(view, keepScreenOn) {
+        view.keepScreenOn = keepScreenOn
+        onDispose { view.keepScreenOn = false }
+    }
 
     Scaffold(
         topBar = {
@@ -177,7 +190,7 @@ fun CompassAndLevelScreen(
                     }) {
                         Icon(
                             imageVector = if (soundEnabled) Icons.AutoMirrored.Filled.VolumeUp else Icons.AutoMirrored.Filled.VolumeOff,
-                            contentDescription = if (soundEnabled) "Mute tick sound" else "Enable tick sound"
+                            contentDescription = if (soundEnabled) "Mute click sound" else "Enable click sound"
                         )
                     }
                 }
@@ -249,8 +262,8 @@ fun CompassAndLevelScreen(
             title = { Text("Sensor Status: $accText") },
             text = {
                 Text(
-                    "• Compass: Wave your phone in a figure-8 motion away from magnets, metal desks, or magnetic cases to calibrate.\n\n" +
-                        "• Level: Automatically switches between Surface (flat) and Horizon (upright) modes using the gravity sensor directly so magnets cannot trick it. Calibrate 0° only engages when the phone is placed flat (within ±2°)."
+                    "• Compass: Keep the center arrow straight up and turn your phone (flat or upright in hand) toward a direction. When you meet N / E / S / W, only that direction sector glows green with a click & haptic.\n\n" +
+                        "• Level: Auto-switches between Flat Surface and Upright Horizon mode using the gravity sensor directly. Calibrate 0° only works when flat within ±2°."
                 )
             },
             confirmButton = {
@@ -260,6 +273,12 @@ fun CompassAndLevelScreen(
     }
 }
 
+/**
+ * Precision Compass:
+ * - Stationary straight center arrow pointing UP.
+ * - Mathematically exact Canvas outer degree & cardinal dial rotating smoothly around exact center (0px offset!).
+ * - When exact cardinal (0° N, 90° E, 180° S, 270° W) is met, ONLY that top met direction sector glows green!
+ */
 @Composable
 private fun CompassTab(
     orientation: OrientationState,
@@ -267,6 +286,7 @@ private fun CompassTab(
     playTick: () -> Unit
 ) {
     val haptics = LocalHapticHelper.current
+    val textMeasurer = rememberTextMeasurer()
     val targetDeg = orientation.azimuthDegrees
     val aligned = alignedCardinal(targetDeg)
     val isAligned = aligned != null
@@ -283,13 +303,13 @@ private fun CompassTab(
         prevTarget = targetDeg
     }
 
-    val animatedRotation by animateFloatAsState(
+    val animatedDialRotation by animateFloatAsState(
         targetValue = -continuousDeg,
         animationSpec = spring(
             dampingRatio = Spring.DampingRatioNoBouncy,
             stiffness = Spring.StiffnessMediumLow
         ),
-        label = "compassRoseRotation"
+        label = "compassDialRotation"
     )
 
     var lastAligned by remember { mutableStateOf<String?>(null) }
@@ -304,15 +324,15 @@ private fun CompassTab(
     }
 
     val primary = MaterialTheme.colorScheme.primary
+    val onSurface = MaterialTheme.colorScheme.onSurface
+    val surfaceContainerHigh = MaterialTheme.colorScheme.surfaceContainerHigh
+    val errorColor = MaterialTheme.colorScheme.error
     val accentColor by animateColorAsState(
         targetValue = if (isAligned) AlignedGreen else primary,
         label = "compassAccent"
     )
-    val errorColor = MaterialTheme.colorScheme.error
-    val roseTint by animateColorAsState(
-        targetValue = if (isAligned) AlignedGreen else MaterialTheme.colorScheme.onBackground,
-        label = "roseTint"
-    )
+    val cardinalStyle = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold)
+    val degreeStyle = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp)
 
     Column(
         modifier = Modifier
@@ -329,34 +349,148 @@ private fun CompassTab(
         ) {
             Canvas(modifier = Modifier.fillMaxSize()) {
                 val center = Offset(size.width / 2f, size.height / 2f)
-                val radius = size.minDimension / 2f
+                val outerRadius = size.minDimension / 2f - 4.dp.toPx()
+
+                // Base dial background
                 drawCircle(
-                    color = if (isAligned) AlignedGreen.copy(alpha = 0.08f) else Color.Transparent,
-                    radius = radius * 0.96f
+                    color = surfaceContainerHigh.copy(alpha = 0.7f),
+                    radius = outerRadius,
+                    center = center
                 )
+
+                // Sector-only glow at the top direction when exact N/E/S/W is met!
+                if (isAligned) {
+                    drawArc(
+                        brush = Brush.radialGradient(
+                            colors = listOf(
+                                AlignedGreen.copy(alpha = 0.0f),
+                                AlignedGreen.copy(alpha = 0.35f)
+                            ),
+                            center = center,
+                            radius = outerRadius
+                        ),
+                        startAngle = -108f,
+                        sweepAngle = 36f,
+                        useCenter = true,
+                        topLeft = Offset(center.x - outerRadius, center.y - outerRadius),
+                        size = Size(outerRadius * 2f, outerRadius * 2f)
+                    )
+                    drawArc(
+                        color = AlignedGreen,
+                        startAngle = -108f,
+                        sweepAngle = 36f,
+                        useCenter = false,
+                        topLeft = Offset(center.x - outerRadius, center.y - outerRadius),
+                        size = Size(outerRadius * 2f, outerRadius * 2f),
+                        style = Stroke(width = 5.dp.toPx(), cap = StrokeCap.Round)
+                    )
+                }
+
+                // Subtle outer ring
                 drawCircle(
-                    color = if (isAligned) AlignedGreen.copy(alpha = 0.7f) else primary.copy(alpha = 0.25f),
-                    radius = radius * 0.96f,
-                    style = Stroke(width = if (isAligned) 4.dp.toPx() else 2.dp.toPx())
+                    color = onSurface.copy(alpha = 0.16f),
+                    radius = outerRadius,
+                    center = center,
+                    style = Stroke(width = 1.5.dp.toPx())
                 )
+
+                // Rotating outer compass degree ring + N/E/S/W labels
+                rotate(degrees = animatedDialRotation, pivot = center) {
+                    for (deg in 0 until 360 step 2) {
+                        val isCardinal = deg % 90 == 0
+                        val isMajor = deg % 30 == 0
+                        val isTen = deg % 10 == 0
+                        val tickLen = when {
+                            isCardinal -> 18.dp.toPx()
+                            isMajor -> 14.dp.toPx()
+                            isTen -> 9.dp.toPx()
+                            else -> 5.dp.toPx()
+                        }
+                        val rad = Math.toRadians(deg.toDouble() - 90.0)
+                        val rOut = outerRadius - 6.dp.toPx()
+                        val rIn = rOut - tickLen
+                        val tickColor = when {
+                            isCardinal && aligned == cardinalFromDeg(deg) -> AlignedGreen
+                            deg == 0 -> errorColor
+                            isMajor -> onSurface.copy(alpha = 0.9f)
+                            isTen -> onSurface.copy(alpha = 0.45f)
+                            else -> onSurface.copy(alpha = 0.18f)
+                        }
+                        drawLine(
+                            color = tickColor,
+                            start = Offset(center.x + rIn * cos(rad).toFloat(), center.y + rIn * sin(rad).toFloat()),
+                            end = Offset(center.x + rOut * cos(rad).toFloat(), center.y + rOut * sin(rad).toFloat()),
+                            strokeWidth = if (isCardinal) 3.dp.toPx() else if (isMajor) 2.dp.toPx() else 1.dp.toPx(),
+                            cap = StrokeCap.Round
+                        )
+
+                        if (isMajor && !isCardinal) {
+                            drawDialLabel(
+                                textMeasurer = textMeasurer,
+                                text = deg.toString(),
+                                center = center,
+                                radius = outerRadius - 32.dp.toPx(),
+                                angleDeg = deg.toDouble() - 90.0,
+                                counterRotation = -animatedDialRotation,
+                                color = onSurface.copy(alpha = 0.65f),
+                                style = degreeStyle
+                            )
+                        }
+                    }
+
+                    // Cardinal labels (only the met one glows green!)
+                    drawDialLabel(
+                        textMeasurer, "N", center, outerRadius - 36.dp.toPx(), -90.0,
+                        -animatedDialRotation, if (aligned == "N") AlignedGreen else errorColor, cardinalStyle
+                    )
+                    drawDialLabel(
+                        textMeasurer, "E", center, outerRadius - 36.dp.toPx(), 0.0,
+                        -animatedDialRotation, if (aligned == "E") AlignedGreen else onSurface, cardinalStyle
+                    )
+                    drawDialLabel(
+                        textMeasurer, "S", center, outerRadius - 36.dp.toPx(), 90.0,
+                        -animatedDialRotation, if (aligned == "S") AlignedGreen else onSurface, cardinalStyle
+                    )
+                    drawDialLabel(
+                        textMeasurer, "W", center, outerRadius - 36.dp.toPx(), 180.0,
+                        -animatedDialRotation, if (aligned == "W") AlignedGreen else onSurface, cardinalStyle
+                    )
+                }
+
+                // Fixed top lubber marker (exact center.x!)
                 drawLine(
                     color = if (isAligned) AlignedGreen else errorColor,
-                    start = Offset(center.x, 2.dp.toPx()),
-                    end = Offset(center.x, 22.dp.toPx()),
-                    strokeWidth = 4.dp.toPx(),
+                    start = Offset(center.x, center.y - outerRadius - 6.dp.toPx()),
+                    end = Offset(center.x, center.y - outerRadius + 16.dp.toPx()),
+                    strokeWidth = 3.5.dp.toPx(),
                     cap = StrokeCap.Round
                 )
-            }
 
-            Image(
-                painter = painterResource(id = R.drawable.mbcompass_rose),
-                contentDescription = "Compass Rose",
-                colorFilter = ColorFilter.tint(roseTint),
-                modifier = Modifier
-                    .fillMaxSize()
-                    .padding(18.dp)
-                    .graphicsLayer { rotationZ = animatedRotation }
-            )
+                // Stationary straight center arrow pointing straight UP
+                val arrowRadius = outerRadius * 0.42f
+                val arrowHead = Path().apply {
+                    moveTo(center.x, center.y - arrowRadius)
+                    lineTo(center.x - 11.dp.toPx(), center.y - 4.dp.toPx())
+                    lineTo(center.x, center.y - 12.dp.toPx())
+                    lineTo(center.x + 11.dp.toPx(), center.y - 4.dp.toPx())
+                    close()
+                }
+                drawPath(arrowHead, color = if (isAligned) AlignedGreen else errorColor)
+
+                // Straight shaft
+                drawLine(
+                    color = if (isAligned) AlignedGreen else onSurface.copy(alpha = 0.85f),
+                    start = Offset(center.x, center.y - arrowRadius + 10.dp.toPx()),
+                    end = Offset(center.x, center.y + arrowRadius * 0.72f),
+                    strokeWidth = 3.dp.toPx(),
+                    cap = StrokeCap.Round
+                )
+                drawCircle(
+                    color = if (isAligned) AlignedGreen else onSurface,
+                    radius = 5.5.dp.toPx(),
+                    center = center
+                )
+            }
         }
 
         Column(horizontalAlignment = Alignment.CenterHorizontally) {
@@ -367,7 +501,10 @@ private fun CompassTab(
                 color = accentColor
             )
             Text(
-                text = String.format(Locale.US, "Magnetic Field: %.1f µT", orientation.magneticStrengthUt),
+                text = buildString {
+                    append(String.format(Locale.US, "%.1f µT", orientation.magneticStrengthUt))
+                    if (orientation.isHeldVertically) append(" • Upright Mode")
+                },
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
@@ -379,7 +516,7 @@ private fun CompassTab(
                         containerColor = AlignedGreen.copy(alpha = 0.16f),
                         labelColor = AlignedGreen
                     ),
-                    label = { Text("Aligned with $aligned") }
+                    label = { Text("Exact $aligned Alignment") }
                 )
             } else if (orientation.accuracy <= SensorManager.SENSOR_STATUS_ACCURACY_LOW) {
                 AssistChip(
@@ -387,21 +524,46 @@ private fun CompassTab(
                     leadingIcon = { Icon(Icons.Default.WarningAmber, contentDescription = null) },
                     label = { Text("Low accuracy — wave in figure-8") }
                 )
-            } else {
-                AssistChip(
-                    onClick = {},
-                    label = { Text("Magnetic North") }
-                )
             }
         }
     }
 }
 
+private fun cardinalFromDeg(deg: Int): String = when (deg) {
+    0 -> "N"
+    90 -> "E"
+    180 -> "S"
+    270 -> "W"
+    else -> ""
+}
+
+private fun androidx.compose.ui.graphics.drawscope.DrawScope.drawDialLabel(
+    textMeasurer: TextMeasurer,
+    text: String,
+    center: Offset,
+    radius: Float,
+    angleDeg: Double,
+    counterRotation: Float,
+    color: Color,
+    style: TextStyle
+) {
+    val result = textMeasurer.measure(text, style = style.copy(color = color))
+    val rad = Math.toRadians(angleDeg)
+    val lx = center.x + radius * cos(rad).toFloat()
+    val ly = center.y + radius * sin(rad).toFloat()
+    rotate(degrees = counterRotation, pivot = Offset(lx, ly)) {
+        drawText(
+            textLayoutResult = result,
+            topLeft = Offset(lx - result.size.width / 2f, ly - result.size.height / 2f)
+        )
+    }
+}
+
 /**
- * Dual-mode MIUI/HyperOS-inspired Spirit Leveler:
- * - Automatically shows Surface (flat eclipse bubble + '+' crosshair) when held near horizontal (< 35° total tilt).
- * - Automatically shows Horizon (liquid semicircle + dashed equator + centered degree) when tilted upright.
- * - Turns green + haptic + crisp mechanical tick on 0° alignment.
+ * Dual-mode HyperOS/MIUI-style Leveler with exact pixel-aligned center coordinates:
+ * - Surface Mode (flat): outer circle + moving eclipse bubble + '+' crosshair + Vertical/Horizontal readouts.
+ * - Horizon Mode (upright/vertical): liquid top semicircle + aligned dashed equator at exact center.y + degree readout.
+ * - Only turns green + haptic + click when exact 0°.
  */
 @Composable
 private fun LevelerTab(
@@ -420,7 +582,6 @@ private fun LevelerTab(
     val pitch = (truePitch - pitchTrim).coerceIn(-90f, 90f)
     val verticalTilt = orientation.verticalTiltDeg
 
-    // Auto-detect Flat Surface vs Upright Horizon mode (with hysteresis around 38°..45°)
     var isHorizonMode by remember { mutableStateOf(false) }
     val tiltMagnitude = sqrt(trueRoll * trueRoll + truePitch * truePitch)
     LaunchedEffect(tiltMagnitude) {
@@ -428,8 +589,8 @@ private fun LevelerTab(
         else if (isHorizonMode && tiltMagnitude < 35f) isHorizonMode = false
     }
 
+    // Exact upright tilt angle relative to nearest vertical/horizontal edge (-45..45°)
     val horizonDeg = remember(verticalTilt) {
-        // Nearest angle to 0°, ±90°, or ±180°
         val norm = ((verticalTilt % 360f) + 360f) % 360f
         when {
             norm <= 45f -> norm
@@ -470,7 +631,6 @@ private fun LevelerTab(
     ) {
         Spacer(Modifier.height(4.dp))
 
-        // Main Circular Level Dial
         Box(
             modifier = Modifier
                 .fillMaxWidth(0.84f)
@@ -478,44 +638,45 @@ private fun LevelerTab(
             contentAlignment = Alignment.Center
         ) {
             if (isHorizonMode) {
-                // Upright Horizon Mode (Liquid half-circle + dashed reference lines + center degree)
                 Canvas(modifier = Modifier.fillMaxSize()) {
-                    val radius = size.minDimension / 2f
-                    val center = Offset(size.width / 2f, size.height / 2f)
+                    val radius = size.minDimension / 2f - 2.dp.toPx()
+                    val cx = size.width / 2f
+                    val cy = size.height / 2f
+                    val center = Offset(cx, cy)
 
                     val circlePath = Path().apply {
-                        addOval(Rect(center.x - radius, center.y - radius, center.x + radius, center.y + radius))
+                        addOval(Rect(cx - radius, cy - radius, cx + radius, cy + radius))
                     }
 
                     clipPath(circlePath) {
                         rotate(degrees = -horizonDeg, pivot = center) {
                             drawRect(
                                 color = fillColor.copy(alpha = 0.22f),
-                                topLeft = Offset(center.x - radius * 1.5f, center.y - radius * 1.5f),
-                                size = androidx.compose.ui.geometry.Size(radius * 3f, radius * 1.5f)
+                                topLeft = Offset(cx - radius * 1.5f, cy - radius * 1.5f),
+                                size = Size(radius * 3f, radius * 1.5f)
                             )
                             drawLine(
                                 color = fillColor,
-                                start = Offset(center.x - radius * 1.5f, center.y),
-                                end = Offset(center.x + radius * 1.5f, center.y),
-                                strokeWidth = 3.dp.toPx()
+                                start = Offset(cx - radius * 1.5f, cy),
+                                end = Offset(cx + radius * 1.5f, cy),
+                                strokeWidth = 2.5.dp.toPx()
                             )
                         }
                     }
 
-                    // Dashed horizontal equator lines on left & right
+                    // Exact center.y dashed horizontal reference lines (zero pixel mismatch!)
                     val dashEffect = PathEffect.dashPathEffect(floatArrayOf(10f, 8f), 0f)
                     drawLine(
-                        color = if (isLevel) AlignedGreen.copy(alpha = 0.7f) else onSurface.copy(alpha = 0.45f),
-                        start = Offset(center.x - radius + 6.dp.toPx(), center.y),
-                        end = Offset(center.x - 42.dp.toPx(), center.y),
+                        color = if (isLevel) AlignedGreen.copy(alpha = 0.85f) else onSurface.copy(alpha = 0.45f),
+                        start = Offset(cx - radius + 6.dp.toPx(), cy),
+                        end = Offset(cx - 46.dp.toPx(), cy),
                         strokeWidth = 1.5.dp.toPx(),
                         pathEffect = dashEffect
                     )
                     drawLine(
-                        color = if (isLevel) AlignedGreen.copy(alpha = 0.7f) else onSurface.copy(alpha = 0.45f),
-                        start = Offset(center.x + 42.dp.toPx(), center.y),
-                        end = Offset(center.x + radius - 6.dp.toPx(), center.y),
+                        color = if (isLevel) AlignedGreen.copy(alpha = 0.85f) else onSurface.copy(alpha = 0.45f),
+                        start = Offset(cx + 46.dp.toPx(), cy),
+                        end = Offset(cx + radius - 6.dp.toPx(), cy),
                         strokeWidth = 1.5.dp.toPx(),
                         pathEffect = dashEffect
                     )
@@ -523,6 +684,7 @@ private fun LevelerTab(
                     drawCircle(
                         color = fillColor,
                         radius = radius,
+                        center = center,
                         style = Stroke(width = 2.5.dp.toPx())
                     )
                 }
@@ -534,13 +696,14 @@ private fun LevelerTab(
                     color = if (isLevel) AlignedGreen else onSurface
                 )
             } else {
-                // Flat Surface Mode (Outer ring + eclipse bubble + center '+' crosshair)
                 Canvas(modifier = Modifier.fillMaxSize()) {
-                    val radius = size.minDimension / 2f
-                    val center = Offset(size.width / 2f, size.height / 2f)
+                    val radius = size.minDimension / 2f - 2.dp.toPx()
+                    val cx = size.width / 2f
+                    val cy = size.height / 2f
+                    val center = Offset(cx, cy)
 
                     val circlePath = Path().apply {
-                        addOval(Rect(center.x - radius, center.y - radius, center.x + radius, center.y + radius))
+                        addOval(Rect(cx - radius, cy - radius, cx + radius, cy + radius))
                     }
 
                     if (!isLevel) {
@@ -551,32 +714,31 @@ private fun LevelerTab(
                             drawCircle(
                                 color = onSurface,
                                 radius = radius,
-                                center = Offset(center.x + dx, center.y + dy)
+                                center = Offset(cx + dx, cy + dy)
                             )
                         }
                     }
 
-                    // Outer crisp ring
                     drawCircle(
                         color = fillColor,
                         radius = radius,
+                        center = center,
                         style = Stroke(width = 2.5.dp.toPx())
                     )
 
-                    // Center '+' crosshair
                     val crossLen = 14.dp.toPx()
                     val crossColor = if (isLevel) AlignedGreen else onSurface.copy(alpha = 0.85f)
                     drawLine(
                         color = crossColor,
-                        start = Offset(center.x - crossLen, center.y),
-                        end = Offset(center.x + crossLen, center.y),
+                        start = Offset(cx - crossLen, cy),
+                        end = Offset(cx + crossLen, cy),
                         strokeWidth = 2.dp.toPx(),
                         cap = StrokeCap.Round
                     )
                     drawLine(
                         color = crossColor,
-                        start = Offset(center.x, center.y - crossLen),
-                        end = Offset(center.x, center.y + crossLen),
+                        start = Offset(cx, cy - crossLen),
+                        end = Offset(cx, cy + crossLen),
                         strokeWidth = 2.dp.toPx(),
                         cap = StrokeCap.Round
                     )
@@ -584,7 +746,6 @@ private fun LevelerTab(
             }
         }
 
-        // Bottom Vertical / Horizontal angle readout + safe calibration controls
         Column(
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.spacedBy(16.dp)
@@ -625,7 +786,7 @@ private fun LevelerTab(
                 }
             } else {
                 Text(
-                    text = if (isLevel) "Perfectly Level" else "Horizon Tilt",
+                    text = if (isLevel) "Perfectly Level" else "Vertical / Horizon Tilt",
                     style = MaterialTheme.typography.titleMedium,
                     color = if (isLevel) AlignedGreen else MaterialTheme.colorScheme.onSurfaceVariant
                 )

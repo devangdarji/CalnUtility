@@ -33,17 +33,16 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowLeft
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.BookmarkAdded
 import androidx.compose.material.icons.filled.Celebration
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.DeleteOutline
-import androidx.compose.material.icons.filled.EditNote
-import androidx.compose.material.icons.filled.Event
 import androidx.compose.material.icons.filled.Menu
 import androidx.compose.material.icons.filled.NotificationsActive
 import androidx.compose.material.icons.filled.PushPin
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Today
-import androidx.compose.material3.AssistChip
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
@@ -59,9 +58,6 @@ import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
-import androidx.compose.material3.SegmentedButton
-import androidx.compose.material3.SegmentedButtonDefaults
-import androidx.compose.material3.SingleChoiceSegmentedButtonRow
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -100,13 +96,16 @@ private const val TotalMonths = 72 // Jan 2025 – Dec 2030
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun FestivalCalendarScreen(onOpenDrawer: () -> Unit) {
+fun FestivalCalendarScreen(
+    defaultRingEnabled: Boolean = true,
+    onOpenDrawer: () -> Unit
+) {
     val context = LocalContext.current
     val haptics = LocalHapticHelper.current
     val scope = rememberCoroutineScope()
 
     val allFestivals = remember { FestivalCalendarRepository.loadEvents(context) }
-    var userItems by remember { mutableStateOf(CalendarUserStore.loadAll(context)) }
+    var rememberItems by remember { mutableStateOf(CalendarUserStore.loadAll(context)) }
 
     val initialPage = remember {
         val now = YearMonth.now()
@@ -121,10 +120,10 @@ fun FestivalCalendarScreen(onOpenDrawer: () -> Unit) {
     var selectedDate by remember { mutableStateOf(LocalDate.now()) }
     var showSearchBar by remember { mutableStateOf(false) }
     var searchQuery by remember { mutableStateOf("") }
-    var showHolidaysSheet by remember { mutableStateOf(false) }
-    var showAllNotesSheet by remember { mutableStateOf(false) }
+    var showFestivalsSheet by remember { mutableStateOf(false) }
+    var showAllRememberSheet by remember { mutableStateOf(false) }
     var showCreateDialog by remember { mutableStateOf(false) }
-    var editingItem by remember { mutableStateOf<CalendarUserItem?>(null) }
+    var editingItem by remember { mutableStateOf<RememberItem?>(null) }
 
     val notifPermLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.RequestPermission()
@@ -142,9 +141,9 @@ fun FestivalCalendarScreen(onOpenDrawer: () -> Unit) {
         }
     }
 
-    fun saveItem(item: CalendarUserItem) {
-        val updated = userItems.filterNot { it.id == item.id } + item
-        userItems = updated
+    fun saveItem(item: RememberItem) {
+        val updated = rememberItems.filterNot { it.id == item.id } + item
+        rememberItems = updated
         CalendarUserStore.saveAll(context, updated)
         if (item.notifyEnabled) {
             ensureNotifPermission()
@@ -154,23 +153,23 @@ fun FestivalCalendarScreen(onOpenDrawer: () -> Unit) {
         }
     }
 
-    fun deleteItem(item: CalendarUserItem) {
-        val updated = userItems.filterNot { it.id == item.id }
-        userItems = updated
+    fun deleteItem(item: RememberItem) {
+        val updated = rememberItems.filterNot { it.id == item.id }
+        rememberItems = updated
         CalendarUserStore.saveAll(context, updated)
         ReminderScheduler.cancelForItem(context, item.id)
     }
 
     val festivalsByDate = remember(allFestivals) { allFestivals.groupBy { it.date } }
-    val monthHolidays = remember(allFestivals, currentMonth) {
+    val monthFestivals = remember(allFestivals, currentMonth) {
         allFestivals.filter { YearMonth.from(it.date) == currentMonth }
     }
 
     val selectedDayFestivals = remember(allFestivals, selectedDate) {
         allFestivals.filter { it.date == selectedDate }
     }
-    val selectedDayUserItems = remember(userItems, selectedDate) {
-        userItems.filter { it.occursOn(selectedDate) }
+    val selectedDayRemembers = remember(rememberItems, selectedDate) {
+        rememberItems.filter { it.occursOn(selectedDate) }
     }
 
     Scaffold(
@@ -190,9 +189,9 @@ fun FestivalCalendarScreen(onOpenDrawer: () -> Unit) {
                 actions = {
                     IconButton(onClick = {
                         haptics.tap()
-                        showAllNotesSheet = true
+                        showAllRememberSheet = true
                     }) {
-                        Icon(Icons.Default.EditNote, contentDescription = "All Notes & Events")
+                        Icon(Icons.Default.BookmarkAdded, contentDescription = "All Remember Items")
                     }
                     IconButton(onClick = {
                         haptics.tap()
@@ -220,7 +219,7 @@ fun FestivalCalendarScreen(onOpenDrawer: () -> Unit) {
                 editingItem = null
                 showCreateDialog = true
             }) {
-                Icon(Icons.Default.Add, contentDescription = "Add Event or Note")
+                Icon(Icons.Default.Add, contentDescription = "Add Remember")
             }
         }
     ) { innerPadding ->
@@ -237,7 +236,7 @@ fun FestivalCalendarScreen(onOpenDrawer: () -> Unit) {
                     value = searchQuery,
                     onValueChange = { searchQuery = it },
                     leadingIcon = { Icon(Icons.Default.Search, contentDescription = null) },
-                    placeholder = { Text("Search holidays, events, or notes…") },
+                    placeholder = { Text("Search festivals or remember items…") },
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth()
                 )
@@ -248,13 +247,13 @@ fun FestivalCalendarScreen(onOpenDrawer: () -> Unit) {
                     it.title.contains(searchQuery, ignoreCase = true) ||
                         it.description.contains(searchQuery, ignoreCase = true)
                 }
-                val matchingUser = userItems.filter {
+                val matchingRemembers = rememberItems.filter {
                     it.title.contains(searchQuery, ignoreCase = true) ||
                         it.content.contains(searchQuery, ignoreCase = true)
                 }
                 Text("Search Results", style = MaterialTheme.typography.titleMedium)
-                matchingUser.forEach { item ->
-                    UserCalendarItemCard(
+                matchingRemembers.forEach { item ->
+                    RememberItemCard(
                         item = item,
                         onClick = {
                             editingItem = item
@@ -267,7 +266,6 @@ fun FestivalCalendarScreen(onOpenDrawer: () -> Unit) {
                     HolidayCard(ev)
                 }
             } else {
-                // Big Scrollable Month Header + HorizontalPager
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.SpaceBetween,
@@ -307,7 +305,7 @@ fun FestivalCalendarScreen(onOpenDrawer: () -> Unit) {
                         yearMonth = month,
                         selectedDate = selectedDate,
                         festivalsByDate = festivalsByDate,
-                        userItems = userItems,
+                        rememberItems = rememberItems,
                         onSelectDate = { d ->
                             haptics.tap()
                             selectedDate = d
@@ -315,7 +313,7 @@ fun FestivalCalendarScreen(onOpenDrawer: () -> Unit) {
                     )
                 }
 
-                // Compact action bar: Month Holidays button (does NOT waste space!) + Quick Add
+                // Renamed to "Festivals (N)" & "Remember (N)"
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(10.dp)
@@ -323,28 +321,27 @@ fun FestivalCalendarScreen(onOpenDrawer: () -> Unit) {
                     FilledTonalButton(
                         onClick = {
                             haptics.tap()
-                            showHolidaysSheet = true
+                            showFestivalsSheet = true
                         },
                         modifier = Modifier.weight(1f)
                     ) {
                         Icon(Icons.Default.Celebration, contentDescription = null, modifier = Modifier.size(18.dp))
                         Spacer(Modifier.width(6.dp))
-                        Text("Month Holidays (${monthHolidays.size})", maxLines = 1)
+                        Text("Festivals (${monthFestivals.size})", maxLines = 1)
                     }
                     OutlinedButton(
                         onClick = {
                             haptics.tap()
-                            showAllNotesSheet = true
+                            showAllRememberSheet = true
                         },
                         modifier = Modifier.weight(1f)
                     ) {
-                        Icon(Icons.Default.EditNote, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Icon(Icons.Default.BookmarkAdded, contentDescription = null, modifier = Modifier.size(18.dp))
                         Spacer(Modifier.width(6.dp))
-                        Text("Notes & Events (${userItems.size})", maxLines = 1)
+                        Text("Remember (${rememberItems.size})", maxLines = 1)
                     }
                 }
 
-                // Selected Day Details (only selected date, keeps UI spacious!)
                 val dayFmt = remember { DateTimeFormatter.ofPattern("EEEE, dd MMM yyyy") }
                 Text(
                     text = selectedDate.format(dayFmt),
@@ -353,7 +350,7 @@ fun FestivalCalendarScreen(onOpenDrawer: () -> Unit) {
                     color = MaterialTheme.colorScheme.primary
                 )
 
-                if (selectedDayFestivals.isEmpty() && selectedDayUserItems.isEmpty()) {
+                if (selectedDayFestivals.isEmpty() && selectedDayRemembers.isEmpty()) {
                     Card(
                         shape = RoundedCornerShape(16.dp),
                         colors = CardDefaults.cardColors(
@@ -362,15 +359,15 @@ fun FestivalCalendarScreen(onOpenDrawer: () -> Unit) {
                         modifier = Modifier.fillMaxWidth()
                     ) {
                         Text(
-                            "No events or notes for this day. Tap + to add an event or note.",
+                            "Nothing saved for this day. Tap + to add a Remember note or event.",
                             style = MaterialTheme.typography.bodyMedium,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                             modifier = Modifier.padding(14.dp)
                         )
                     }
                 } else {
-                    selectedDayUserItems.forEach { item ->
-                        UserCalendarItemCard(
+                    selectedDayRemembers.forEach { item ->
+                        RememberItemCard(
                             item = item,
                             onClick = {
                                 haptics.tap()
@@ -393,11 +390,10 @@ fun FestivalCalendarScreen(onOpenDrawer: () -> Unit) {
         }
     }
 
-    // Month Holidays Modal Sheet (on demand!)
-    if (showHolidaysSheet) {
-        ModalBottomSheet(onDismissRequest = { showHolidaysSheet = false }) {
+    if (showFestivalsSheet) {
+        ModalBottomSheet(onDismissRequest = { showFestivalsSheet = false }) {
             var categoryFilter by remember { mutableStateOf<FestivalCategory?>(null) }
-            val filtered = monthHolidays.filter { categoryFilter == null || it.category == categoryFilter }
+            val filtered = monthFestivals.filter { categoryFilter == null || it.category == categoryFilter }
 
             Column(
                 modifier = Modifier
@@ -406,11 +402,16 @@ fun FestivalCalendarScreen(onOpenDrawer: () -> Unit) {
                 verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
                 Text(
-                    "${currentMonth.month.getDisplayName(TextStyle.FULL, Locale.getDefault())} ${currentMonth.year} Holidays",
+                    "${currentMonth.month.getDisplayName(TextStyle.FULL, Locale.getDefault())} ${currentMonth.year} Festivals",
                     style = MaterialTheme.typography.titleLarge,
                     fontWeight = FontWeight.Bold
                 )
-                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
                     FilterChip(
                         selected = categoryFilter == null,
                         onClick = { categoryFilter = null },
@@ -426,7 +427,7 @@ fun FestivalCalendarScreen(onOpenDrawer: () -> Unit) {
                 }
                 if (filtered.isEmpty()) {
                     Text(
-                        "No holidays listed for this filter.",
+                        "No festivals listed for this filter.",
                         style = MaterialTheme.typography.bodyMedium,
                         modifier = Modifier.padding(vertical = 20.dp)
                     )
@@ -443,9 +444,8 @@ fun FestivalCalendarScreen(onOpenDrawer: () -> Unit) {
         }
     }
 
-    // All Notes & Events Sheet
-    if (showAllNotesSheet) {
-        ModalBottomSheet(onDismissRequest = { showAllNotesSheet = false }) {
+    if (showAllRememberSheet) {
+        ModalBottomSheet(onDismissRequest = { showAllRememberSheet = false }) {
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -453,30 +453,30 @@ fun FestivalCalendarScreen(onOpenDrawer: () -> Unit) {
                 verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
                 Text(
-                    "Saved Notes & Events",
+                    "All Remember Items",
                     style = MaterialTheme.typography.titleLarge,
                     fontWeight = FontWeight.Bold
                 )
-                if (userItems.isEmpty()) {
+                if (rememberItems.isEmpty()) {
                     Text(
-                        "No saved events or notes yet.",
+                        "Nothing saved yet. Tap + on any date to remember an event or note.",
                         style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         modifier = Modifier.padding(vertical = 24.dp)
                     )
                 } else {
-                    val sorted = userItems.sortedWith(
-                        compareByDescending<CalendarUserItem> { it.pinned }.thenBy { it.dateIso }
+                    val sorted = rememberItems.sortedWith(
+                        compareByDescending<RememberItem> { it.pinned }.thenBy { it.dateIso }
                     )
                     LazyColumn(
                         modifier = Modifier.height(380.dp),
                         verticalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
                         items(sorted, key = { it.id }) { item ->
-                            UserCalendarItemCard(
+                            RememberItemCard(
                                 item = item,
                                 onClick = {
-                                    showAllNotesSheet = false
+                                    showAllRememberSheet = false
                                     editingItem = item
                                     showCreateDialog = true
                                 },
@@ -491,9 +491,10 @@ fun FestivalCalendarScreen(onOpenDrawer: () -> Unit) {
     }
 
     if (showCreateDialog) {
-        CreateOrEditItemSheet(
+        CreateOrEditRememberSheet(
             initialDate = selectedDate,
             existing = editingItem,
+            defaultRingEnabled = defaultRingEnabled,
             onDismiss = { showCreateDialog = false },
             onSave = { item ->
                 saveItem(item)
@@ -508,7 +509,7 @@ private fun BigMonthGridCard(
     yearMonth: YearMonth,
     selectedDate: LocalDate,
     festivalsByDate: Map<LocalDate, List<FestivalEvent>>,
-    userItems: List<CalendarUserItem>,
+    rememberItems: List<RememberItem>,
     onSelectDate: (LocalDate) -> Unit
 ) {
     val today = remember { LocalDate.now() }
@@ -551,7 +552,7 @@ private fun BigMonthGridCard(
                         if (dayNum in 1..daysInMonth) {
                             val date = yearMonth.atDay(dayNum)
                             val dayFestivals = festivalsByDate[date].orEmpty()
-                            val hasUserItem = userItems.any { it.occursOn(date) }
+                            val hasRemember = rememberItems.any { it.occursOn(date) }
                             val isSelected = date == selectedDate
                             val isToday = date == today
 
@@ -579,7 +580,7 @@ private fun BigMonthGridCard(
                                             isToday -> MaterialTheme.colorScheme.onPrimaryContainer
                                             else -> MaterialTheme.colorScheme.onSurface
                                         },
-                                        fontWeight = if (dayFestivals.isNotEmpty() || hasUserItem || isToday || isSelected) {
+                                        fontWeight = if (dayFestivals.isNotEmpty() || hasRemember || isToday || isSelected) {
                                             FontWeight.Bold
                                         } else FontWeight.Medium
                                     )
@@ -598,7 +599,7 @@ private fun BigMonthGridCard(
                                                     .background(if (isSelected) MaterialTheme.colorScheme.onPrimary else dotColor)
                                             )
                                         }
-                                        if (hasUserItem) {
+                                        if (hasRemember) {
                                             Box(
                                                 modifier = Modifier
                                                     .size(6.dp)
@@ -631,7 +632,7 @@ private fun HolidayCard(ev: FestivalEvent) {
         FestivalCategory.WORLD -> Color(0xFF2E7D32)
     }
     Card(shape = RoundedCornerShape(16.dp), modifier = Modifier.fillMaxWidth()) {
-        Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(5.dp)) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
@@ -642,22 +643,38 @@ private fun HolidayCard(ev: FestivalEvent) {
                     style = MaterialTheme.typography.labelMedium,
                     color = MaterialTheme.colorScheme.primary
                 )
-                AssistChip(
-                    onClick = {},
-                    label = { Text(ev.category.label, color = badgeColor, style = MaterialTheme.typography.labelMedium) }
-                )
+                // Clean pill instead of AssistChip so "World Day" text never clips/wraps awkwardly
+                Box(
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(8.dp))
+                        .background(badgeColor.copy(alpha = 0.14f))
+                        .padding(horizontal = 10.dp, vertical = 4.dp)
+                ) {
+                    Text(
+                        text = ev.category.label,
+                        color = badgeColor,
+                        style = MaterialTheme.typography.labelMedium,
+                        fontWeight = FontWeight.Bold,
+                        maxLines = 1,
+                        softWrap = false
+                    )
+                }
             }
             Text(ev.title, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
             if (ev.description.isNotBlank()) {
-                Text(ev.description, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Text(
+                    ev.description,
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
             }
         }
     }
 }
 
 @Composable
-private fun UserCalendarItemCard(
-    item: CalendarUserItem,
+private fun RememberItemCard(
+    item: RememberItem,
     onClick: () -> Unit,
     onDelete: () -> Unit
 ) {
@@ -677,7 +694,7 @@ private fun UserCalendarItemCard(
             verticalAlignment = Alignment.Top
         ) {
             Icon(
-                imageVector = if (item.type == CalendarItemType.EVENT) Icons.Default.Event else Icons.Default.EditNote,
+                imageVector = Icons.Default.BookmarkAdded,
                 contentDescription = null,
                 tint = MaterialTheme.colorScheme.primary,
                 modifier = Modifier.padding(top = 2.dp)
@@ -710,16 +727,15 @@ private fun UserCalendarItemCard(
                     }
                 }
                 if (item.content.isNotBlank()) {
-                    Text(item.content, style = MaterialTheme.typography.bodyMedium, maxLines = 3, overflow = TextOverflow.Ellipsis)
+                    Text(item.content, style = MaterialTheme.typography.bodyMedium, maxLines = 4, overflow = TextOverflow.Ellipsis)
                 }
+                val h12 = if (item.hour % 12 == 0) 12 else item.hour % 12
+                val amPm = if (item.hour < 12) "AM" else "PM"
                 val meta = buildList {
                     add(item.dateIso)
-                    if (item.type == CalendarItemType.EVENT) {
-                        val h12 = if (item.hour % 12 == 0) 12 else item.hour % 12
-                        val amPm = if (item.hour < 12) "AM" else "PM"
-                        add(String.format("%d:%02d %s", h12, item.minute, amPm))
-                        if (item.recurrence != RecurrenceType.NONE) add(item.recurrence.label)
-                    }
+                    add(String.format("%d:%02d %s", h12, item.minute, amPm))
+                    if (item.recurrence != RecurrenceType.NONE) add(item.recurrence.label)
+                    if (item.notifyEnabled) add(if (item.ringAlert) "Ring + Banner" else "Banner")
                 }.joinToString(" • ")
                 Text(meta, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
@@ -732,18 +748,19 @@ private fun UserCalendarItemCard(
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun CreateOrEditItemSheet(
+private fun CreateOrEditRememberSheet(
     initialDate: LocalDate,
-    existing: CalendarUserItem?,
+    existing: RememberItem?,
+    defaultRingEnabled: Boolean,
     onDismiss: () -> Unit,
-    onSave: (CalendarUserItem) -> Unit
+    onSave: (RememberItem) -> Unit
 ) {
     val haptics = LocalHapticHelper.current
-    var type by remember { mutableStateOf(existing?.type ?: CalendarItemType.EVENT) }
     var title by remember { mutableStateOf(existing?.title ?: "") }
     var content by remember { mutableStateOf(existing?.content ?: "") }
     var recurrence by remember { mutableStateOf(existing?.recurrence ?: RecurrenceType.NONE) }
     var notifyEnabled by remember { mutableStateOf(existing?.notifyEnabled ?: true) }
+    var ringAlert by remember { mutableStateOf(existing?.ringAlert ?: defaultRingEnabled) }
     var pinned by remember { mutableStateOf(existing?.pinned ?: false) }
     var hour by remember { mutableIntStateOf(existing?.hour ?: 9) }
     var minute by remember { mutableIntStateOf(existing?.minute ?: 0) }
@@ -760,34 +777,15 @@ private fun CreateOrEditItemSheet(
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
             Text(
-                if (existing == null) "New Entry (${existing?.dateIso ?: initialDate})" else "Edit Entry",
+                if (existing == null) "Remember (${initialDate})" else "Edit Remember",
                 style = MaterialTheme.typography.titleLarge,
                 fontWeight = FontWeight.Bold
             )
 
-            SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
-                SegmentedButton(
-                    selected = type == CalendarItemType.EVENT,
-                    onClick = {
-                        haptics.tap()
-                        type = CalendarItemType.EVENT
-                    },
-                    shape = SegmentedButtonDefaults.itemShape(0, 2)
-                ) { Text("Event") }
-                SegmentedButton(
-                    selected = type == CalendarItemType.NOTE,
-                    onClick = {
-                        haptics.tap()
-                        type = CalendarItemType.NOTE
-                    },
-                    shape = SegmentedButtonDefaults.itemShape(1, 2)
-                ) { Text("Note") }
-            }
-
             OutlinedTextField(
                 value = title,
                 onValueChange = { title = it },
-                label = { Text(if (type == CalendarItemType.EVENT) "Event Title" else "Note Title") },
+                label = { Text("Title (Event, Task, or Note)") },
                 singleLine = true,
                 modifier = Modifier.fillMaxWidth()
             )
@@ -795,39 +793,28 @@ private fun CreateOrEditItemSheet(
             OutlinedTextField(
                 value = content,
                 onValueChange = { content = it },
-                label = { Text(if (type == CalendarItemType.EVENT) "Details / Venue" else "Write your note here…") },
+                label = { Text("Write notes, details, or checklist…") },
                 minLines = 3,
                 maxLines = 6,
                 modifier = Modifier.fillMaxWidth()
             )
 
-            if (type == CalendarItemType.EVENT) {
-                Text("Repeat / Recurring", style = MaterialTheme.typography.labelLarge)
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .horizontalScroll(rememberScrollState()),
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)
-                ) {
-                    RecurrenceType.entries.forEach { rec ->
-                        FilterChip(
-                            selected = recurrence == rec,
-                            onClick = {
-                                haptics.tap()
-                                recurrence = rec
-                            },
-                            label = { Text(rec.label) }
-                        )
-                    }
-                }
-            } else {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Text("Pin Note", style = MaterialTheme.typography.titleMedium)
-                    Switch(checked = pinned, onCheckedChange = { pinned = it })
+            Text("Repeat / Recurring", style = MaterialTheme.typography.labelLarge)
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                RecurrenceType.entries.forEach { rec ->
+                    FilterChip(
+                        selected = recurrence == rec,
+                        onClick = {
+                            haptics.tap()
+                            recurrence = rec
+                        },
+                        label = { Text(rec.label) }
+                    )
                 }
             }
 
@@ -836,14 +823,19 @@ private fun CreateOrEditItemSheet(
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
+                Text("Pin to Top", style = MaterialTheme.typography.titleMedium)
+                Switch(checked = pinned, onCheckedChange = { pinned = it })
+            }
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
                 Column(modifier = Modifier.weight(1f)) {
-                    Text("Notification Reminder", style = MaterialTheme.typography.titleMedium)
+                    Text("Reminder Banner", style = MaterialTheme.typography.titleMedium)
                     Text(
-                        text = if (type == CalendarItemType.EVENT) {
-                            "Notifies 2x day before (9 AM & 7 PM) + on event day"
-                        } else {
-                            "Notify on ${existing?.dateIso ?: initialDate}"
-                        },
+                        "Notifies 2x day before (9 AM & 7 PM) + on the day",
                         style = MaterialTheme.typography.labelMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
@@ -852,19 +844,29 @@ private fun CreateOrEditItemSheet(
             }
 
             if (notifyEnabled) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text("Ring Sound + Vibration", style = MaterialTheme.typography.titleMedium)
+                        Text(
+                            "Play notification ringtone with heads-up banner",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                    Switch(checked = ringAlert, onCheckedChange = { ringAlert = it })
+                }
+
                 val h12 = if (hour % 12 == 0) 12 else hour % 12
                 val amPm = if (hour < 12) "AM" else "PM"
                 OutlinedButton(
                     onClick = { showTimePicker = true },
                     modifier = Modifier.fillMaxWidth()
                 ) {
-                    Text(
-                        if (type == CalendarItemType.EVENT) {
-                            String.format("Event Time: %d:%02d %s", h12, minute, amPm)
-                        } else {
-                            String.format("Remind at: %d:%02d %s", h12, minute, amPm)
-                        }
-                    )
+                    Text(String.format("Alert Time on Day: %d:%02d %s", h12, minute, amPm))
                 }
             }
 
@@ -873,25 +875,24 @@ private fun CreateOrEditItemSheet(
             Button(
                 onClick = {
                     haptics.heavyTick()
-                    val item = CalendarUserItem(
+                    val item = RememberItem(
                         id = existing?.id ?: java.util.UUID.randomUUID().toString(),
-                        type = type,
                         title = title.trim(),
                         content = content.trim(),
                         dateIso = existing?.dateIso ?: initialDate.toString(),
                         hour = hour,
                         minute = minute,
-                        recurrence = if (type == CalendarItemType.EVENT) recurrence else RecurrenceType.NONE,
+                        recurrence = recurrence,
                         notifyEnabled = notifyEnabled,
-                        notifyDateIso = existing?.dateIso ?: initialDate.toString(),
-                        pinned = if (type == CalendarItemType.NOTE) pinned else false
+                        ringAlert = ringAlert,
+                        pinned = pinned
                     )
                     onSave(item)
                 },
                 enabled = title.isNotBlank(),
                 modifier = Modifier.fillMaxWidth()
             ) {
-                Text("Save ${if (type == CalendarItemType.EVENT) "Event" else "Note"}")
+                Text("Save Remember")
             }
             Spacer(Modifier.height(16.dp))
         }
@@ -899,7 +900,7 @@ private fun CreateOrEditItemSheet(
 
     if (showTimePicker) {
         val tpState = rememberTimePickerState(initialHour = hour, initialMinute = minute)
-        androidx.compose.material3.AlertDialog(
+        AlertDialog(
             onDismissRequest = { showTimePicker = false },
             title = { Text("Select Time") },
             text = { TimePicker(state = tpState) },

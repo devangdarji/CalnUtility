@@ -38,6 +38,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -54,7 +55,32 @@ import com.calnutility.app.core.data.UserSettings
 import com.calnutility.app.core.haptics.LocalHapticHelper
 import com.calnutility.app.core.haptics.rememberHapticHelper
 import com.calnutility.app.core.theme.CalnUtilityTheme
-import com.calnutility.app.features.privacy.AppIconImage
+import com.calnutility.app.core.ui.AppIconImage
+import kotlinx.serialization.encodeToString
+import kotlinx.serialization.json.Json
+import java.io.File
+
+object RecentLinksStore {
+    private val json = Json { ignoreUnknownKeys = true }
+    private const val FILE_NAME = "recent_links.json"
+
+    fun load(context: Context): List<String> {
+        val f = File(context.filesDir, FILE_NAME)
+        if (!f.exists()) return emptyList()
+        return runCatching { json.decodeFromString<List<String>>(f.readText()) }.getOrDefault(emptyList())
+    }
+
+    fun add(context: Context, url: String) {
+        val clean = url.trim()
+        if (clean.isBlank()) return
+        val updated = (listOf(clean) + load(context).filterNot { it == clean }).take(25)
+        runCatching { File(context.filesDir, FILE_NAME).writeText(json.encodeToString(updated)) }
+    }
+
+    fun clear(context: Context) {
+        runCatching { File(context.filesDir, FILE_NAME).delete() }
+    }
+}
 
 class LinkRouterActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -72,6 +98,7 @@ class LinkRouterActivity : ComponentActivity() {
             return
         }
 
+        RecentLinksStore.add(this, rawUrl)
         val prefs = (application as CalnUtilityApp).preferences
 
         setContent {
@@ -80,6 +107,7 @@ class LinkRouterActivity : ComponentActivity() {
             CompositionLocalProvider(LocalHapticHelper provides haptics) {
                 CalnUtilityTheme(
                     themeMode = settings.themeMode,
+                    accentPalette = settings.accentPalette,
                     dynamicColor = settings.dynamicColor
                 ) {
                     LinkRouterSheet(
@@ -101,10 +129,15 @@ fun LinkRouterSheet(
     onDismiss: () -> Unit
 ) {
     val context = LocalContext.current
+    val haptics = LocalHapticHelper.current
     var cleanUrl by remember { mutableStateOf(defaultCleanUrl) }
     val activeUrl = remember(rawUrl, cleanUrl) {
         if (cleanUrl) LinkUrlHelper.cleanTrackingParams(rawUrl) else rawUrl
     }
+    LaunchedEffect(activeUrl) {
+        RecentLinksStore.add(context, activeUrl)
+    }
+
     val targetApps = remember(activeUrl) {
         LinkUrlHelper.queryAppsForUrl(context, activeUrl)
     }
@@ -132,7 +165,10 @@ fun LinkRouterSheet(
                 )
                 FilterChip(
                     selected = cleanUrl,
-                    onClick = { cleanUrl = !cleanUrl },
+                    onClick = {
+                        haptics.tap()
+                        cleanUrl = !cleanUrl
+                    },
                     label = { Text("Clean Tracking") }
                 )
             }
@@ -168,6 +204,7 @@ fun LinkRouterSheet(
                         )
                     }
                     IconButton(onClick = {
+                        haptics.tap()
                         val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
                         clipboard.setPrimaryClip(ClipData.newPlainText("URL", activeUrl))
                         Toast.makeText(context, "Link copied", Toast.LENGTH_SHORT).show()
@@ -175,6 +212,7 @@ fun LinkRouterSheet(
                         Icon(Icons.Default.ContentCopy, contentDescription = "Copy URL")
                     }
                     IconButton(onClick = {
+                        haptics.tap()
                         val shareIntent = Intent(Intent.ACTION_SEND).apply {
                             type = "text/plain"
                             putExtra(Intent.EXTRA_TEXT, activeUrl)
@@ -200,13 +238,18 @@ fun LinkRouterSheet(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .clickable {
+                                    haptics.tap()
                                     LinkUrlHelper.launchInApp(context, activeUrl, app.packageName)
                                     onDismiss()
                                 }
                                 .padding(vertical = 10.dp),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
-                            AppIconImage(app.icon, modifier = Modifier.size(38.dp))
+                            AppIconImage(
+                                drawable = app.icon,
+                                cacheKey = app.packageName,
+                                modifier = Modifier.size(38.dp)
+                            )
                             Spacer(Modifier.width(14.dp))
                             Column(modifier = Modifier.weight(1f)) {
                                 Text(app.label, style = MaterialTheme.typography.titleMedium)

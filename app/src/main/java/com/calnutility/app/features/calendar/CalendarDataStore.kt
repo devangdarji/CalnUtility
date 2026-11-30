@@ -9,11 +9,6 @@ import java.time.LocalDate
 import java.util.UUID
 
 @Serializable
-enum class CalendarItemType {
-    EVENT, NOTE
-}
-
-@Serializable
 enum class RecurrenceType(val label: String) {
     NONE("One-time"),
     DAILY("Daily"),
@@ -23,9 +18,8 @@ enum class RecurrenceType(val label: String) {
 }
 
 @Serializable
-data class CalendarUserItem(
+data class RememberItem(
     val id: String = UUID.randomUUID().toString(),
-    val type: CalendarItemType,
     val title: String,
     val content: String = "",
     val dateIso: String, // YYYY-MM-DD
@@ -33,7 +27,7 @@ data class CalendarUserItem(
     val minute: Int = 0,
     val recurrence: RecurrenceType = RecurrenceType.NONE,
     val notifyEnabled: Boolean = false,
-    val notifyDateIso: String? = null, // Used for Notes if different from note date
+    val ringAlert: Boolean = true,
     val pinned: Boolean = false,
     val createdAtMillis: Long = System.currentTimeMillis()
 ) {
@@ -43,7 +37,6 @@ data class CalendarUserItem(
         val start = localDate()
         if (targetDate.isBefore(start)) return false
         if (targetDate == start) return true
-        if (type == CalendarItemType.NOTE) return false
         return when (recurrence) {
             RecurrenceType.NONE -> false
             RecurrenceType.DAILY -> true
@@ -56,17 +49,17 @@ data class CalendarUserItem(
 
 object CalendarUserStore {
     private val json = Json { ignoreUnknownKeys = true; prettyPrint = false }
-    private const val FILE_NAME = "calendar_user_items.json"
+    private const val FILE_NAME = "calendar_remember_items.json"
 
-    fun loadAll(context: Context): List<CalendarUserItem> {
+    fun loadAll(context: Context): List<RememberItem> {
         val file = File(context.filesDir, FILE_NAME)
         if (!file.exists()) return emptyList()
         return runCatching {
-            json.decodeFromString<List<CalendarUserItem>>(file.readText())
+            json.decodeFromString<List<RememberItem>>(file.readText())
         }.getOrDefault(emptyList())
     }
 
-    fun saveAll(context: Context, items: List<CalendarUserItem>) {
+    fun saveAll(context: Context, items: List<RememberItem>) {
         val file = File(context.filesDir, FILE_NAME)
         runCatching {
             file.writeText(json.encodeToString(items))

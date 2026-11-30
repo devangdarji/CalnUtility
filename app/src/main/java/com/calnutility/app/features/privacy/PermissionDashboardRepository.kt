@@ -23,6 +23,7 @@ import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 import java.util.concurrent.TimeUnit
+import java.util.zip.ZipFile
 
 enum class PermissionCategory(val label: String) {
     INTERNET("Internet"),
@@ -59,22 +60,25 @@ data class AppPrivacyInfo(
     val minSdk: Int,
     val uid: Int,
     val isSystemApp: Boolean,
+    val appCategoryLabel: String,
     val icon: Drawable?,
     val installerSource: String,
     val firstInstallMillis: Long,
     val lastUpdateMillis: Long,
     val apkSizeBytes: Long,
+    val splitCount: Int,
     val apkPath: String,
     val dataDir: String,
     val signingSha256: String,
+    val securityFlags: List<String>,
     val activityCount: Int,
     val serviceCount: Int,
     val receiverCount: Int,
     val providerCount: Int,
+    val exportedComponentCount: Int,
     val appStorageBytes: Long?,
     val dataStorageBytes: Long?,
     val cacheStorageBytes: Long?,
-    val standbyBucket: String?,
     val foregroundTime7dMillis: Long?,
     val permissions: List<AppPermissionItem>,
     val categoriesGranted: Set<PermissionCategory>,
@@ -204,9 +208,20 @@ object PermissionDashboardRepository {
 
             val apkPath = appInfo.sourceDir ?: ""
             val apkSize = runCatching { File(apkPath).length() }.getOrDefault(0L)
+            val splitCount = appInfo.splitSourceDirs?.size ?: 0
 
             val installer = resolveInstallerName(pm, pkgInfo.packageName)
             val sha256 = extractSigningSha256(pkgInfo)
+            val secFlags = extractSecurityFlags(appInfo)
+            val catLabel = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                appCategoryLabel(appInfo.category)
+            } else "Uncategorized"
+
+            val exportedCount =
+                (pkgInfo.activities?.count { it.exported } ?: 0) +
+                    (pkgInfo.services?.count { it.exported } ?: 0) +
+                    (pkgInfo.receivers?.count { it.exported } ?: 0) +
+                    (pkgInfo.providers?.count { it.exported } ?: 0)
 
             var appBytes: Long? = null
             var dataBytes: Long? = null
@@ -224,11 +239,6 @@ object PermissionDashboardRepository {
                 }
             }
 
-            val standby = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P && pkgInfo.packageName == context.packageName) {
-                // getAppStandbyBucket() without args only returns current app; for others requires DUMP/system
-                standbyBucketLabel(usm?.appStandbyBucket)
-            } else null
-
             AppPrivacyInfo(
                 packageName = pkgInfo.packageName,
                 appName = appName,
@@ -238,22 +248,25 @@ object PermissionDashboardRepository {
                 minSdk = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) appInfo.minSdkVersion else 0,
                 uid = appInfo.uid,
                 isSystemApp = isSystem,
+                appCategoryLabel = catLabel,
                 icon = icon,
                 installerSource = installer,
                 firstInstallMillis = pkgInfo.firstInstallTime,
                 lastUpdateMillis = pkgInfo.lastUpdateTime,
                 apkSizeBytes = apkSize,
+                splitCount = splitCount,
                 apkPath = apkPath,
                 dataDir = appInfo.dataDir ?: "",
                 signingSha256 = sha256,
+                securityFlags = secFlags,
                 activityCount = pkgInfo.activities?.size ?: 0,
                 serviceCount = pkgInfo.services?.size ?: 0,
                 receiverCount = pkgInfo.receivers?.size ?: 0,
                 providerCount = pkgInfo.providers?.size ?: 0,
+                exportedComponentCount = exportedCount,
                 appStorageBytes = appBytes,
                 dataStorageBytes = dataBytes,
                 cacheStorageBytes = cacheBytes,
-                standbyBucket = standby,
                 foregroundTime7dMillis = fg7dMap[pkgInfo.packageName],
                 permissions = perms,
                 categoriesGranted = grantedCategories,
@@ -263,6 +276,24 @@ object PermissionDashboardRepository {
                 mobileBytes30d = if (usageGranted) mobileMap[appInfo.uid] ?: 0L else null
             )
         }.sortedBy { it.appName.lowercase(Locale.getDefault()) }
+    }
+
+    /**
+     * Reads native ABI folders inside an app's APK lazily on demand (called only when inspecting one app).
+     */
+    suspend fun readNativeAbis(apkPath: String): List<String> = withContext(Dispatchers.IO) {
+        if (apkPath.isBlank()) return@withContext emptyList()
+        runCatching {
+            ZipFile(apkPath).use { zip ->
+                zip.entries().asSequence()
+                    .map { it.name }
+                    .filter { it.startsWith("lib/") && it.count { ch -> ch == '/' } >= 2 }
+                    .map { it.split('/')[1] }
+                    .distinct()
+                    .sorted()
+                    .toList()
+            }
+        }.getOrDefault(emptyList())
     }
 
     fun groupByPermission(apps: List<AppPrivacyInfo>): List<PermissionSummaryGroup> {
@@ -291,6 +322,31 @@ object PermissionDashboardRepository {
             compareByDescending<PermissionSummaryGroup> { it.risk.weight }
                 .thenByDescending { it.appsGranted.size }
         )
+    }
+
+    private fun extractSecurityFlags(appInfo: ApplicationInfo): List<String> = buildList {
+        if ((appInfo.flags and ApplicationInfo.FLAG_DEBUGGABLE) != 0) add("Debuggable")
+        if ((appInfo.flags and ApplicationInfo.FLAG_ALLOW_BACKUP) != 0) add("Allow Backup")
+        if ((appInfo.flags and ApplicationInfo.FLAG_TEST_ONLY) != 0) add("Test Only")
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M &&
+            (appInfo.flags and ApplicationInfo.FLAG_USES_CLEARTEXT_TRAFFIC) != 0
+        ) {
+            add("Cleartext HTTP Allowed")
+        }
+        if ((appInfo.flags and ApplicationInfo.FLAG_LARGE_HEAP) != 0) add("Large Heap")
+    }
+
+    private fun appCategoryLabel(cat: Int): String = when (cat) {
+        ApplicationInfo.CATEGORY_GAME -> "Game"
+        ApplicationInfo.CATEGORY_AUDIO -> "Audio & Music"
+        ApplicationInfo.CATEGORY_VIDEO -> "Video"
+        ApplicationInfo.CATEGORY_IMAGE -> "Photography & Image"
+        ApplicationInfo.CATEGORY_SOCIAL -> "Social"
+        ApplicationInfo.CATEGORY_NEWS -> "News"
+        ApplicationInfo.CATEGORY_MAPS -> "Maps & Navigation"
+        ApplicationInfo.CATEGORY_PRODUCTIVITY -> "Productivity"
+        ApplicationInfo.CATEGORY_ACCESSIBILITY -> "Accessibility"
+        else -> "General"
     }
 
     private fun resolveInstallerName(pm: PackageManager, pkg: String): String {
@@ -324,15 +380,6 @@ object PermissionDashboardRepository {
             val digest = MessageDigest.getInstance("SHA-256").digest(sigBytes)
             digest.joinToString(":") { "%02X".format(it) }
         }.getOrDefault("Unavailable")
-    }
-
-    private fun standbyBucketLabel(bucket: Int?): String? = when (bucket) {
-        UsageStatsManager.STANDBY_BUCKET_ACTIVE -> "Active"
-        UsageStatsManager.STANDBY_BUCKET_WORKING_SET -> "Working Set"
-        UsageStatsManager.STANDBY_BUCKET_FREQUENT -> "Frequent"
-        UsageStatsManager.STANDBY_BUCKET_RARE -> "Rare"
-        45 -> "Restricted"
-        else -> null
     }
 
     @Suppress("DEPRECATION")

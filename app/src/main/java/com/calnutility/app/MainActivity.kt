@@ -10,17 +10,20 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Close
 import androidx.compose.material3.DrawerValue
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalDrawerSheet
 import androidx.compose.material3.ModalNavigationDrawer
@@ -37,6 +40,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
 import androidx.navigation.compose.currentBackStackEntryAsState
@@ -72,6 +76,7 @@ class MainActivity : ComponentActivity() {
             CompositionLocalProvider(LocalHapticHelper provides hapticHelper) {
                 CalnUtilityTheme(
                     themeMode = settings.themeMode,
+                    accentPalette = settings.accentPalette,
                     dynamicColor = settings.dynamicColor
                 ) {
                     CalnUtilityRoot(preferences = preferences, settings = settings)
@@ -112,39 +117,53 @@ private fun CalnUtilityRoot(
     ModalNavigationDrawer(
         drawerState = drawerState,
         drawerContent = {
+            // Full-screen Tile Sidebar
             ModalDrawerSheet(
                 modifier = Modifier
-                    .width(316.dp)
+                    .fillMaxSize()
                     .verticalScroll(rememberScrollState())
             ) {
-                Spacer(Modifier.height(14.dp))
-                Text(
-                    text = "CalnUtility",
-                    style = MaterialTheme.typography.headlineMedium,
-                    fontWeight = FontWeight.Bold,
-                    color = MaterialTheme.colorScheme.primary,
-                    modifier = Modifier.padding(horizontal = 20.dp, vertical = 6.dp)
-                )
+                Spacer(Modifier.height(12.dp))
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 20.dp, vertical = 6.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = "CalnUtility",
+                        style = MaterialTheme.typography.headlineMedium,
+                        fontWeight = FontWeight.Bold,
+                        color = MaterialTheme.colorScheme.primary
+                    )
+                    IconButton(onClick = {
+                        haptics.tap()
+                        scope.launch { drawerState.close() }
+                    }) {
+                        Icon(Icons.Default.Close, contentDescription = "Close menu")
+                    }
+                }
                 HorizontalDivider(modifier = Modifier.padding(vertical = 8.dp))
 
                 AppSection.entries.forEachIndexed { sectionIndex, section ->
                     if (sectionIndex > 0) {
-                        Spacer(Modifier.height(6.dp))
+                        Spacer(Modifier.height(10.dp))
                     }
                     Text(
                         text = section.title,
-                        style = MaterialTheme.typography.labelMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        fontSize = 15.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = MaterialTheme.colorScheme.primary,
                         modifier = Modifier.padding(horizontal = 20.dp, vertical = 6.dp)
                     )
                     val items = AppDestination.entries.filter { it.section == section }
-                    // 2-column tile grid inside the sidebar!
                     items.chunked(2).forEach { pair ->
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .padding(horizontal = 14.dp, vertical = 4.dp),
-                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                .padding(horizontal = 16.dp, vertical = 5.dp),
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
                         ) {
                             pair.forEach { dest ->
                                 DrawerTile(
@@ -160,7 +179,7 @@ private fun CalnUtilityRoot(
                         }
                     }
                 }
-                Spacer(Modifier.height(20.dp))
+                Spacer(Modifier.height(24.dp))
             }
         }
     ) {
@@ -175,9 +194,6 @@ private fun CalnUtilityRoot(
                     onToggleRadianMode = {
                         scope.launch { preferences.setRadianMode(!settings.radianMode) }
                     },
-                    onButtonShapeChange = { shape ->
-                        scope.launch { preferences.setCalcButtonShape(shape) }
-                    },
                     onOpenDrawer = ::openDrawer
                 )
             }
@@ -190,11 +206,15 @@ private fun CalnUtilityRoot(
             composable(AppDestination.COMPASS_LEVEL.route) {
                 CompassAndLevelScreen(
                     soundDefault = settings.soundFeedback,
+                    keepScreenOn = settings.keepScreenOnSensors,
                     onOpenDrawer = ::openDrawer
                 )
             }
             composable(AppDestination.CALENDAR.route) {
-                FestivalCalendarScreen(onOpenDrawer = ::openDrawer)
+                FestivalCalendarScreen(
+                    defaultRingEnabled = settings.rememberRingEnabled,
+                    onOpenDrawer = ::openDrawer
+                )
             }
             composable(AppDestination.LINK_ROUTER.route) {
                 LinkRouterScreen(
@@ -222,11 +242,15 @@ private fun CalnUtilityRoot(
                 SettingsScreen(
                     settings = settings,
                     onThemeModeChange = { mode -> scope.launch { preferences.setThemeMode(mode) } },
+                    onAccentPaletteChange = { pal -> scope.launch { preferences.setAccentPalette(pal) } },
                     onDynamicColorChange = { enabled -> scope.launch { preferences.setDynamicColor(enabled) } },
                     onHapticChange = { enabled -> scope.launch { preferences.setHapticFeedback(enabled) } },
                     onSoundChange = { enabled -> scope.launch { preferences.setSoundFeedback(enabled) } },
+                    onKeepScreenOnSensorsChange = { enabled -> scope.launch { preferences.setKeepScreenOnSensors(enabled) } },
+                    onRememberRingChange = { enabled -> scope.launch { preferences.setRememberRingEnabled(enabled) } },
                     onButtonShapeChange = { shape -> scope.launch { preferences.setCalcButtonShape(shape) } },
                     onStripTrackingChange = { enabled -> scope.launch { preferences.setStripTrackingParams(enabled) } },
+                    onDailyScreenTimeLimitChange = { mins -> scope.launch { preferences.setDailyScreenTimeLimitMinutes(mins) } },
                     onOpenDrawer = ::openDrawer
                 )
             }
@@ -250,10 +274,10 @@ private fun DrawerTile(
 
     Column(
         modifier = modifier
-            .clip(RoundedCornerShape(18.dp))
+            .clip(RoundedCornerShape(20.dp))
             .background(bg)
             .clickable(onClick = onClick)
-            .padding(horizontal = 12.dp, vertical = 12.dp),
+            .padding(horizontal = 16.dp, vertical = 16.dp),
         horizontalAlignment = Alignment.Start,
         verticalArrangement = Arrangement.spacedBy(6.dp)
     ) {
@@ -261,11 +285,11 @@ private fun DrawerTile(
             imageVector = dest.icon,
             contentDescription = null,
             tint = if (selected) MaterialTheme.colorScheme.primary else fg,
-            modifier = Modifier.size(22.dp)
+            modifier = Modifier.size(26.dp)
         )
         Text(
             text = dest.label,
-            style = MaterialTheme.typography.titleSmall,
+            style = MaterialTheme.typography.titleMedium,
             fontWeight = if (selected) FontWeight.Bold else FontWeight.SemiBold,
             color = fg,
             maxLines = 1,
@@ -273,7 +297,7 @@ private fun DrawerTile(
         )
         Text(
             text = dest.subtitle,
-            style = MaterialTheme.typography.labelSmall,
+            style = MaterialTheme.typography.labelMedium,
             color = subColor,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis

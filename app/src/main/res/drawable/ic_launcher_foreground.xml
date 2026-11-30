@@ -4,27 +4,31 @@
     android:height="108dp"
     android:viewportWidth="108"
     android:viewportHeight="108">
-    <!-- Subtle rounded utility badge frame -->
+    <!-- Subtle thin dark-grey '+' divider separating the 4 quadrants (no outer square) -->
     <path
-        android:fillColor="#DCEAE4"
-        android:pathData="M34,26 L74,26 C78.4,26 82,29.6 82,34 L82,74 C82,78.4 78.4,82 74,82 L34,82 C29.6,82 26,78.4 26,74 L26,34 C26,29.6 29.6,26 34,26 Z" />
-    <!-- Top-left: Plus (+) -->
+        android:fillColor="#303030"
+        android:pathData="M53.4,24 L54.6,24 L54.6,84 L53.4,84 Z M24,53.4 L84,53.4 L84,54.6 L24,54.6 Z" />
+
+    <!-- Top-left: Subtle grey Plus (+) -->
     <path
-        android:fillColor="#273B37"
-        android:pathData="M40,35 L43,35 L43,40 L48,40 L48,43 L43,43 L43,48 L40,48 L40,43 L35,43 L35,40 L40,40 Z" />
-    <!-- Top-right: Minus (−) -->
+        android:fillColor="#9A9A9A"
+        android:pathData="M37,32.5 L39.5,32.5 L39.5,37 L44,37 L44,39.5 L39.5,39.5 L39.5,44 L37,44 L37,39.5 L32.5,39.5 L32.5,37 L37,37 Z" />
+
+    <!-- Top-right: Subtle grey Minus (−) -->
     <path
-        android:fillColor="#273B37"
-        android:pathData="M60,40 L73,40 L73,43 L60,43 Z" />
-    <!-- Bottom-left: Equals (=) -->
+        android:fillColor="#9A9A9A"
+        android:pathData="M64,37 L75.5,37 L75.5,39.5 L64,39.5 Z" />
+
+    <!-- Bottom-left: Subtle grey Equals (=) -->
     <path
-        android:fillColor="#273B37"
-        android:pathData="M35,62 L48,62 L48,65 L35,65 Z M35,68 L48,68 L48,71 L35,71 Z" />
-    <!-- Bottom-right: Subtle compass/utility diamond needle -->
+        android:fillColor="#9A9A9A"
+        android:pathData="M32.5,65.5 L44,65.5 L44,68 L32.5,68 Z M32.5,71 L44,71 L44,73.5 L32.5,73.5 Z" />
+
+    <!-- Bottom-right: Subtle grey & light-grey compass diamond -->
     <path
-        android:fillColor="#3A7D68"
-        android:pathData="M66.5,56 L71.5,66.5 L66.5,77 L61.5,66.5 Z" />
+        android:fillColor="#BDBDBD"
+        android:pathData="M69.75,61 L74.25,69.75 L69.75,78.5 L65.25,69.75 Z" />
     <path
-        android:fillColor="#DCEAE4"
-        android:pathData="M66.5,64.8 A1.7,1.7 0 1,0 66.5,68.2 A1.7,1.7 0 1,0 66.5,64.8 Z" />
+        android:fillColor="#111111"
+        android:pathData="M69.75,68.3 A1.45,1.45 0 1,0 69.75,71.2 A1.45,1.45 0 1,0 69.75,68.3 Z" />
 </vector>

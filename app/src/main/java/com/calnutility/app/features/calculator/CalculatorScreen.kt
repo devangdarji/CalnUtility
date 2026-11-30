@@ -3,6 +3,10 @@ package com.calnutility.app.features.calculator
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.animateIntAsState
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.LocalIndication
 import androidx.compose.foundation.background
@@ -34,13 +38,9 @@ import androidx.compose.foundation.text.input.placeCursorAtEnd
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Backspace
 import androidx.compose.material.icons.filled.DeleteOutline
-import androidx.compose.material.icons.filled.ExpandLess
-import androidx.compose.material.icons.filled.ExpandMore
+import androidx.compose.material.icons.filled.Functions
 import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.filled.Menu
-import androidx.compose.material.icons.filled.RoundedCorner
-import androidx.compose.material3.DropdownMenu
-import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
@@ -100,7 +100,6 @@ private fun TextFieldState.deleteAtCursor() {
             delete(start, end)
             selection = TextRange(start)
         } else if (start > 0) {
-            // Delete entire function prefix if cursor is right after e.g. "sin("
             val before = currentText.substring(0, start)
             val funcMatch = Regex("(asin|acos|atan|sqrt|sin|cos|tan|log|ln)\\($").find(before)
             val delStart = if (funcMatch != null) funcMatch.range.first else start - 1
@@ -127,7 +126,6 @@ fun CalculatorScreen(
     radianMode: Boolean,
     buttonShape: CalcButtonShape,
     onToggleRadianMode: () -> Unit,
-    onButtonShapeChange: (CalcButtonShape) -> Unit,
     onOpenDrawer: () -> Unit
 ) {
     val textState = remember { TextFieldState() }
@@ -135,7 +133,6 @@ fun CalculatorScreen(
     var showScientific by remember { mutableStateOf(false) }
     var inverseMode by remember { mutableStateOf(false) }
     var showHistory by remember { mutableStateOf(false) }
-    var showShapeMenu by remember { mutableStateOf(false) }
     val history = remember { mutableStateListOf<CalcHistoryItem>() }
 
     val haptics = LocalHapticHelper.current
@@ -195,41 +192,21 @@ fun CalculatorScreen(
                 },
                 actions = {
                     FilterChip(
-                        selected = radianMode,
+                        selected = showScientific,
                         onClick = {
                             haptics.tap()
-                            onToggleRadianMode()
+                            showScientific = !showScientific
                         },
-                        label = { Text(if (radianMode) "RAD" else "DEG") },
+                        leadingIcon = {
+                            Icon(
+                                Icons.Default.Functions,
+                                contentDescription = null,
+                                modifier = Modifier.size(18.dp)
+                            )
+                        },
+                        label = { Text("Sci") },
                         modifier = Modifier.padding(end = 4.dp)
                     )
-                    Box {
-                        IconButton(onClick = {
-                            haptics.tap()
-                            showShapeMenu = true
-                        }) {
-                            Icon(Icons.Default.RoundedCorner, contentDescription = "Button shape")
-                        }
-                        DropdownMenu(
-                            expanded = showShapeMenu,
-                            onDismissRequest = { showShapeMenu = false }
-                        ) {
-                            CalcButtonShape.entries.forEach { shape ->
-                                DropdownMenuItem(
-                                    text = {
-                                        Text(
-                                            if (shape == buttonShape) "✓ ${shape.label}" else shape.label
-                                        )
-                                    },
-                                    onClick = {
-                                        haptics.tap()
-                                        onButtonShapeChange(shape)
-                                        showShapeMenu = false
-                                    }
-                                )
-                            }
-                        }
-                    }
                     IconButton(onClick = {
                         haptics.tap()
                         showHistory = true
@@ -246,125 +223,60 @@ fun CalculatorScreen(
                 .fillMaxSize()
                 .padding(innerPadding)
         ) {
-            // Compact Unitto-style Display Card (supports tapping anywhere to move cursor!)
+            // Fixed-proportion upper area (0.34f): Scientific drawer expands from header without shrinking keypad!
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .weight(0.28f)
+                    .weight(0.34f)
                     .clip(RoundedCornerShape(bottomStart = 28.dp, bottomEnd = 28.dp))
                     .background(displayBg)
-                    .padding(horizontal = 20.dp, vertical = 12.dp),
-                verticalArrangement = Arrangement.Bottom,
-                horizontalAlignment = Alignment.End
+                    .padding(horizontal = 16.dp, vertical = 6.dp),
+                verticalArrangement = Arrangement.SpaceBetween
             ) {
-                InterceptPlatformTextInput(
-                    interceptor = { _, _ -> awaitCancellation() }
+                // Upper Scientific Drawer (slides down from TopAppBar)
+                AnimatedVisibility(
+                    visible = showScientific,
+                    enter = expandVertically() + fadeIn(),
+                    exit = shrinkVertically() + fadeOut()
                 ) {
-                    val exprFontSize = when {
-                        expression.length > 18 -> 28.sp
-                        expression.length > 12 -> 36.sp
-                        else -> 46.sp
-                    }
-                    BasicTextField(
-                        state = textState,
-                        lineLimits = TextFieldLineLimits.SingleLine,
-                        textStyle = MaterialTheme.typography.displayLarge.copy(
-                            fontSize = exprFontSize,
-                            lineHeight = exprFontSize * 1.15f,
-                            color = MaterialTheme.colorScheme.onSurface,
-                            textAlign = TextAlign.End
-                        ),
-                        cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .focusRequester(focusRequester),
-                        decorator = { innerTextField ->
-                            Box(
-                                modifier = Modifier.fillMaxWidth(),
-                                contentAlignment = Alignment.CenterEnd
-                            ) {
-                                if (expression.isEmpty()) {
-                                    Text(
-                                        text = "0",
-                                        style = MaterialTheme.typography.displayLarge.copy(
-                                            fontSize = 46.sp,
-                                            color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.35f)
-                                        )
-                                    )
-                                }
-                                innerTextField()
+                    Column(
+                        verticalArrangement = Arrangement.spacedBy(5.dp),
+                        modifier = Modifier.padding(bottom = 4.dp)
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .horizontalScroll(rememberScrollState()),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            FilterChip(
+                                selected = radianMode,
+                                onClick = {
+                                    haptics.tap()
+                                    onToggleRadianMode()
+                                },
+                                label = { Text(if (radianMode) "RAD" else "DEG") }
+                            )
+                            FilterChip(
+                                selected = inverseMode,
+                                onClick = {
+                                    haptics.tap()
+                                    inverseMode = !inverseMode
+                                },
+                                label = { Text("INV") }
+                            )
+                            if (history.isNotEmpty()) {
+                                FilterChip(
+                                    selected = false,
+                                    onClick = { appendToken(history.first().result) },
+                                    label = { Text("ANS") }
+                                )
                             }
                         }
-                    )
-                }
-
-                Spacer(Modifier.height(4.dp))
-
-                Text(
-                    text = errorText ?: livePreview,
-                    style = MaterialTheme.typography.headlineMedium,
-                    color = if (errorText != null) MaterialTheme.colorScheme.error
-                    else MaterialTheme.colorScheme.primary,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
-            }
-
-            // Keypad Area (takes 72% of screen so every button is large & easy to hit)
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .weight(0.72f)
-                    .padding(horizontal = 10.dp, vertical = 8.dp),
-                verticalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                // Compact tool strip: Scientific toggle + ANS + Backspace
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .horizontalScroll(rememberScrollState()),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    FilterChip(
-                        selected = showScientific,
-                        onClick = {
-                            haptics.tap()
-                            showScientific = !showScientific
-                        },
-                        leadingIcon = {
-                            Icon(
-                                imageVector = if (showScientific) Icons.Default.ExpandLess else Icons.Default.ExpandMore,
-                                contentDescription = null,
-                                modifier = Modifier.size(18.dp)
-                            )
-                        },
-                        label = { Text("Scientific") }
-                    )
-                    if (showScientific) {
-                        FilterChip(
-                            selected = inverseMode,
-                            onClick = {
-                                haptics.tap()
-                                inverseMode = !inverseMode
-                            },
-                            label = { Text("INV") }
-                        )
-                    }
-                    if (history.isNotEmpty()) {
-                        FilterChip(
-                            selected = false,
-                            onClick = { appendToken(history.first().result) },
-                            label = { Text("ANS") }
-                        )
-                    }
-                }
-
-                AnimatedVisibility(visible = showScientific) {
-                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                         Row(
                             modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            horizontalArrangement = Arrangement.spacedBy(5.dp)
                         ) {
                             if (inverseMode) {
                                 SciKey("sin⁻¹", buttonShape, Modifier.weight(1f)) { appendToken("asin(") }
@@ -382,7 +294,7 @@ fun CalculatorScreen(
                         }
                         Row(
                             modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            horizontalArrangement = Arrangement.spacedBy(5.dp)
                         ) {
                             SciKey("√", buttonShape, Modifier.weight(1f)) { appendToken("√(") }
                             SciKey("^", buttonShape, Modifier.weight(1f)) { appendToken("^") }
@@ -393,83 +305,151 @@ fun CalculatorScreen(
                     }
                 }
 
-                // 5-Row Main Keypad filling available vertical height dynamically
+                // Expression & Result fill the display cleanly with no wasted top gap
                 Column(
-                    modifier = Modifier.weight(1f),
-                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .weight(1f)
+                        .padding(horizontal = 4.dp),
+                    verticalArrangement = Arrangement.Center,
+                    horizontalAlignment = Alignment.End
                 ) {
-                    KeypadRow(
-                        modifier = Modifier.weight(1f),
-                        buttonShape = buttonShape,
-                        keys = listOf(
-                            KeySpec("AC", KeyRole.CLEAR) {
+                    InterceptPlatformTextInput(
+                        interceptor = { _, _ -> awaitCancellation() }
+                    ) {
+                        val exprFontSize = when {
+                            showScientific && expression.length > 14 -> 24.sp
+                            showScientific -> 32.sp
+                            expression.length > 16 -> 32.sp
+                            expression.length > 11 -> 40.sp
+                            else -> 50.sp
+                        }
+                        BasicTextField(
+                            state = textState,
+                            lineLimits = TextFieldLineLimits.SingleLine,
+                            textStyle = MaterialTheme.typography.displayLarge.copy(
+                                fontSize = exprFontSize,
+                                lineHeight = exprFontSize * 1.15f,
+                                color = MaterialTheme.colorScheme.onSurface,
+                                textAlign = TextAlign.End
+                            ),
+                            cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .focusRequester(focusRequester),
+                            decorator = { innerTextField ->
+                                Box(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    contentAlignment = Alignment.CenterEnd
+                                ) {
+                                    if (expression.isEmpty()) {
+                                        Text(
+                                            text = "0",
+                                            style = MaterialTheme.typography.displayLarge.copy(
+                                                fontSize = exprFontSize,
+                                                color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.35f)
+                                            )
+                                        )
+                                    }
+                                    innerTextField()
+                                }
+                            }
+                        )
+                    }
+
+                    Spacer(Modifier.height(4.dp))
+
+                    Text(
+                        text = errorText ?: livePreview,
+                        style = if (showScientific) MaterialTheme.typography.titleLarge else MaterialTheme.typography.headlineMedium,
+                        color = if (errorText != null) MaterialTheme.colorScheme.error
+                        else MaterialTheme.colorScheme.primary,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+            }
+
+            // Fixed 66% Keypad Area — size NEVER changes when Scientific drawer opens!
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .weight(0.66f)
+                    .padding(horizontal = 10.dp, vertical = 10.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                KeypadRow(
+                    modifier = Modifier.weight(1f),
+                    buttonShape = buttonShape,
+                    keys = listOf(
+                        KeySpec("AC", KeyRole.CLEAR) {
+                            haptics.heavyTick()
+                            textState.edit { replace(0, length, "") }
+                            errorText = null
+                        },
+                        KeySpec("( )", KeyRole.OPERATOR) {
+                            haptics.tap()
+                            errorText = null
+                            textState.insertSmartBracket()
+                        },
+                        KeySpec("%", KeyRole.OPERATOR) { appendToken("%") },
+                        KeySpec("÷", KeyRole.OPERATOR) { appendToken("÷") }
+                    )
+                )
+                KeypadRow(
+                    modifier = Modifier.weight(1f),
+                    buttonShape = buttonShape,
+                    keys = listOf(
+                        KeySpec("7", KeyRole.DIGIT) { appendToken("7") },
+                        KeySpec("8", KeyRole.DIGIT) { appendToken("8") },
+                        KeySpec("9", KeyRole.DIGIT) { appendToken("9") },
+                        KeySpec("×", KeyRole.OPERATOR) { appendToken("×") }
+                    )
+                )
+                KeypadRow(
+                    modifier = Modifier.weight(1f),
+                    buttonShape = buttonShape,
+                    keys = listOf(
+                        KeySpec("4", KeyRole.DIGIT) { appendToken("4") },
+                        KeySpec("5", KeyRole.DIGIT) { appendToken("5") },
+                        KeySpec("6", KeyRole.DIGIT) { appendToken("6") },
+                        KeySpec("−", KeyRole.OPERATOR) { appendToken("−") }
+                    )
+                )
+                KeypadRow(
+                    modifier = Modifier.weight(1f),
+                    buttonShape = buttonShape,
+                    keys = listOf(
+                        KeySpec("1", KeyRole.DIGIT) { appendToken("1") },
+                        KeySpec("2", KeyRole.DIGIT) { appendToken("2") },
+                        KeySpec("3", KeyRole.DIGIT) { appendToken("3") },
+                        KeySpec("+", KeyRole.OPERATOR) { appendToken("+") }
+                    )
+                )
+                // Swapped '.' and '0' as requested!
+                KeypadRow(
+                    modifier = Modifier.weight(1f),
+                    buttonShape = buttonShape,
+                    keys = listOf(
+                        KeySpec(".", KeyRole.DIGIT) { appendToken(".") },
+                        KeySpec("0", KeyRole.DIGIT) { appendToken("0") },
+                        KeySpec(
+                            label = "⌫",
+                            role = KeyRole.BACKSPACE,
+                            onLongClick = {
                                 haptics.heavyTick()
                                 textState.edit { replace(0, length, "") }
                                 errorText = null
                             },
-                            KeySpec("( )", KeyRole.OPERATOR) {
+                            onClick = {
                                 haptics.tap()
                                 errorText = null
-                                textState.insertSmartBracket()
-                            },
-                            KeySpec("%", KeyRole.OPERATOR) { appendToken("%") },
-                            KeySpec("÷", KeyRole.OPERATOR) { appendToken("÷") }
-                        )
+                                textState.deleteAtCursor()
+                            }
+                        ),
+                        KeySpec("=", KeyRole.EQUALS) { evaluateFinal() }
                     )
-                    KeypadRow(
-                        modifier = Modifier.weight(1f),
-                        buttonShape = buttonShape,
-                        keys = listOf(
-                            KeySpec("7", KeyRole.DIGIT) { appendToken("7") },
-                            KeySpec("8", KeyRole.DIGIT) { appendToken("8") },
-                            KeySpec("9", KeyRole.DIGIT) { appendToken("9") },
-                            KeySpec("×", KeyRole.OPERATOR) { appendToken("×") }
-                        )
-                    )
-                    KeypadRow(
-                        modifier = Modifier.weight(1f),
-                        buttonShape = buttonShape,
-                        keys = listOf(
-                            KeySpec("4", KeyRole.DIGIT) { appendToken("4") },
-                            KeySpec("5", KeyRole.DIGIT) { appendToken("5") },
-                            KeySpec("6", KeyRole.DIGIT) { appendToken("6") },
-                            KeySpec("−", KeyRole.OPERATOR) { appendToken("−") }
-                        )
-                    )
-                    KeypadRow(
-                        modifier = Modifier.weight(1f),
-                        buttonShape = buttonShape,
-                        keys = listOf(
-                            KeySpec("1", KeyRole.DIGIT) { appendToken("1") },
-                            KeySpec("2", KeyRole.DIGIT) { appendToken("2") },
-                            KeySpec("3", KeyRole.DIGIT) { appendToken("3") },
-                            KeySpec("+", KeyRole.OPERATOR) { appendToken("+") }
-                        )
-                    )
-                    KeypadRow(
-                        modifier = Modifier.weight(1f),
-                        buttonShape = buttonShape,
-                        keys = listOf(
-                            KeySpec("0", KeyRole.DIGIT) { appendToken("0") },
-                            KeySpec(".", KeyRole.DIGIT) { appendToken(".") },
-                            KeySpec(
-                                label = "⌫",
-                                role = KeyRole.BACKSPACE,
-                                onLongClick = {
-                                    haptics.heavyTick()
-                                    textState.edit { replace(0, length, "") }
-                                    errorText = null
-                                },
-                                onClick = {
-                                    haptics.tap()
-                                    errorText = null
-                                    textState.deleteAtCursor()
-                                }
-                            ),
-                            KeySpec("=", KeyRole.EQUALS) { evaluateFinal() }
-                        )
-                    )
-                }
+                )
             }
         }
     }
@@ -600,12 +580,12 @@ private fun KeypadRow(
                         Icons.AutoMirrored.Filled.Backspace,
                         contentDescription = "Backspace",
                         tint = fg,
-                        modifier = Modifier.size(26.dp)
+                        modifier = Modifier.size(28.dp)
                     )
                 } else {
                     Text(
                         text = key.label,
-                        fontSize = 28.sp,
+                        fontSize = 31.sp,
                         fontWeight = FontWeight.Medium,
                         color = fg
                     )
@@ -624,21 +604,22 @@ private fun SciKey(
 ) {
     val corner = when (buttonShape) {
         CalcButtonShape.PILL -> RoundedCornerShape(50)
-        CalcButtonShape.SQUIRCLE -> RoundedCornerShape(16.dp)
-        CalcButtonShape.ROUNDED -> RoundedCornerShape(12.dp)
-        CalcButtonShape.SQUARE -> RoundedCornerShape(6.dp)
+        CalcButtonShape.SQUIRCLE -> RoundedCornerShape(14.dp)
+        CalcButtonShape.ROUNDED -> RoundedCornerShape(10.dp)
+        CalcButtonShape.SQUARE -> RoundedCornerShape(5.dp)
     }
     Box(
         modifier = modifier
-            .height(42.dp)
+            .height(34.dp)
             .clip(corner)
-            .background(MaterialTheme.colorScheme.tertiaryContainer.copy(alpha = 0.75f))
+            .background(MaterialTheme.colorScheme.tertiaryContainer.copy(alpha = 0.8f))
             .clickable(onClick = onClick),
         contentAlignment = Alignment.Center
     ) {
         Text(
             text = label,
-            style = MaterialTheme.typography.titleMedium,
+            style = MaterialTheme.typography.labelLarge,
+            fontWeight = FontWeight.SemiBold,
             color = MaterialTheme.colorScheme.onTertiaryContainer
         )
     }

@@ -1,17 +1,25 @@
 package com.calnutility.app.features.settings
 
 import android.os.Build
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Menu
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
@@ -30,24 +38,32 @@ import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.calnutility.app.core.data.CalcButtonShape
 import com.calnutility.app.core.data.UserSettings
 import com.calnutility.app.core.haptics.LocalHapticHelper
+import com.calnutility.app.core.theme.AccentPalette
 import com.calnutility.app.core.theme.ThemeMode
+import com.calnutility.app.features.screentime.ScreenTimeRepository
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun SettingsScreen(
     settings: UserSettings,
     onThemeModeChange: (ThemeMode) -> Unit,
+    onAccentPaletteChange: (AccentPalette) -> Unit,
     onDynamicColorChange: (Boolean) -> Unit,
     onHapticChange: (Boolean) -> Unit,
     onSoundChange: (Boolean) -> Unit,
+    onKeepScreenOnSensorsChange: (Boolean) -> Unit,
+    onRememberRingChange: (Boolean) -> Unit,
     onButtonShapeChange: (CalcButtonShape) -> Unit,
     onStripTrackingChange: (Boolean) -> Unit,
+    onDailyScreenTimeLimitChange: (Int) -> Unit,
     onOpenDrawer: () -> Unit
 ) {
     val haptics = LocalHapticHelper.current
@@ -75,7 +91,7 @@ fun SettingsScreen(
                 .padding(16.dp),
             verticalArrangement = Arrangement.spacedBy(16.dp)
         ) {
-            Text("Appearance", style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.primary)
+            Text("Theme & Colors", style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.primary)
 
             SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
                 ThemeMode.entries.forEachIndexed { idx, mode ->
@@ -95,13 +111,57 @@ fun SettingsScreen(
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
                 SettingsToggleRow(
                     title = "Material You (Dynamic Color)",
-                    subtitle = "Match app colors to your device wallpaper",
+                    subtitle = "Use wallpaper colors instead of custom accent palette",
                     checked = settings.dynamicColor,
-                    onCheckedChange = onDynamicColorChange
+                    onCheckedChange = {
+                        haptics.tap()
+                        onDynamicColorChange(it)
+                    }
                 )
             }
 
-            Text("Calculator Button Shape", style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.primary)
+            Text("App Color Palette", style = MaterialTheme.typography.titleSmall)
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                AccentPalette.entries.forEach { palette ->
+                    val selected = settings.accentPalette == palette
+                    Column(
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        modifier = Modifier.clickable {
+                            haptics.tap()
+                            if (settings.dynamicColor && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                                onDynamicColorChange(false)
+                            }
+                            onAccentPaletteChange(palette)
+                        }
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(44.dp)
+                                .clip(CircleShape)
+                                .background(palette.swatch)
+                                .border(
+                                    width = if (selected) 3.dp else 1.dp,
+                                    color = if (selected) MaterialTheme.colorScheme.onSurface else Color.Transparent,
+                                    shape = CircleShape
+                                ),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            if (selected) {
+                                Icon(Icons.Default.Check, contentDescription = null, tint = Color.White, modifier = Modifier.size(20.dp))
+                            }
+                        }
+                        Spacer(Modifier.size(4.dp))
+                        Text(palette.label, style = MaterialTheme.typography.labelSmall)
+                    }
+                }
+            }
+
+            Text("Calculator Keypad Shape", style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.primary)
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -120,7 +180,7 @@ fun SettingsScreen(
                 }
             }
 
-            Text("Feedback & Behavior", style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.primary)
+            Text("Feedback & Sensors", style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.primary)
 
             SettingsToggleRow(
                 title = "Haptic Feedback",
@@ -130,18 +190,65 @@ fun SettingsScreen(
             )
 
             SettingsToggleRow(
-                title = "Alignment Tick Sound",
-                subtitle = "Play a crisp mechanical click when compass or leveler aligns",
+                title = "Alignment Click Sound",
+                subtitle = "Play crisp mechanical click when compass or leveler aligns",
                 checked = settings.soundFeedback,
-                onCheckedChange = onSoundChange
+                onCheckedChange = {
+                    haptics.tap()
+                    onSoundChange(it)
+                }
+            )
+
+            SettingsToggleRow(
+                title = "Keep Screen On (Compass & Level)",
+                subtitle = "Prevent screen sleep while aligning or leveling",
+                checked = settings.keepScreenOnSensors,
+                onCheckedChange = {
+                    haptics.tap()
+                    onKeepScreenOnSensorsChange(it)
+                }
+            )
+
+            Text("Calendar & Link Utilities", style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.primary)
+
+            SettingsToggleRow(
+                title = "Remember Ring Alert by Default",
+                subtitle = "Play notification ringtone + banner for new Calendar Remember alerts",
+                checked = settings.rememberRingEnabled,
+                onCheckedChange = {
+                    haptics.tap()
+                    onRememberRingChange(it)
+                }
             )
 
             SettingsToggleRow(
                 title = "Clean Tracking Links by Default",
                 subtitle = "Strip utm_*, fbclid, igshid, and si params in Open Link With",
                 checked = settings.stripTrackingParamsByDefault,
-                onCheckedChange = onStripTrackingChange
+                onCheckedChange = {
+                    haptics.tap()
+                    onStripTrackingChange(it)
+                }
             )
+
+            Text("Daily Screen Time Goal", style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.primary)
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                listOf(120, 180, 240, 300, 360).forEach { mins ->
+                    FilterChip(
+                        selected = settings.dailyScreenTimeLimitMinutes == mins,
+                        onClick = {
+                            haptics.tap()
+                            onDailyScreenTimeLimitChange(mins)
+                        },
+                        label = { Text(ScreenTimeRepository.formatMinutes(mins)) }
+                    )
+                }
+            }
 
             Card(
                 shape = RoundedCornerShape(20.dp),
@@ -155,12 +262,12 @@ fun SettingsScreen(
                     verticalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
                     Text(
-                        "CalnUtility v1.1.0",
+                        "CalnUtility v1.2.0",
                         style = MaterialTheme.typography.titleMedium,
                         fontWeight = FontWeight.Bold
                     )
                     Text(
-                        "All-in-one Android utility suite: Calculator, Converter (Units, Timezone, BMI), Date & Age, Compass & Bubble Leveler, Calendar n Events, Open Link With, Privacy & App Inspector, and Screen Time Tracker.",
+                        "All-in-one Android utility suite: Calculator, Converter (Units, Number Base, Timezone, BMI), Date & Age, Compass & Level, Calendar n Events, Open Link With, Privacy & Apps, and Screen Time.",
                         style = MaterialTheme.typography.bodyMedium
                     )
                     Text(

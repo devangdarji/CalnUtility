@@ -1,9 +1,13 @@
 package com.calnutility.app.features.converter
 
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Context
+import android.widget.Toast
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -22,12 +26,17 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.AccessTime
-import androidx.compose.material.icons.filled.Apps
+import androidx.compose.material.icons.filled.Bolt
+import androidx.compose.material.icons.filled.Code
 import androidx.compose.material.icons.filled.Compress
-import androidx.compose.material.icons.filled.ExpandMore
+import androidx.compose.material.icons.filled.ContentCopy
+import androidx.compose.material.icons.filled.ElectricBolt
+import androidx.compose.material.icons.filled.Explore
 import androidx.compose.material.icons.filled.Height
 import androidx.compose.material.icons.filled.LocalDrink
+import androidx.compose.material.icons.filled.LocalGasStation
 import androidx.compose.material.icons.filled.Menu
 import androidx.compose.material.icons.filled.MonitorWeight
 import androidx.compose.material.icons.filled.Public
@@ -37,26 +46,24 @@ import androidx.compose.material.icons.filled.Speed
 import androidx.compose.material.icons.filled.Storage
 import androidx.compose.material.icons.filled.SwapVert
 import androidx.compose.material.icons.filled.Thermostat
+import androidx.compose.material.icons.filled.TireRepair
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ExposedDropdownMenuBox
 import androidx.compose.material3.ExposedDropdownMenuDefaults
-import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.MenuAnchorType
-import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SegmentedButton
 import androidx.compose.material3.SegmentedButtonDefaults
 import androidx.compose.material3.SingleChoiceSegmentedButtonRow
 import androidx.compose.material3.Slider
-import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
@@ -71,6 +78,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
@@ -84,17 +92,23 @@ import java.time.format.DateTimeFormatter
 import java.util.Locale
 import kotlin.math.roundToInt
 
-private enum class ConverterCategory(val label: String, val icon: ImageVector) {
-    LENGTH("Length", Icons.Default.Height),
-    MASS("Mass", Icons.Default.Scale),
-    TEMPERATURE("Temperature", Icons.Default.Thermostat),
-    AREA("Area", Icons.Default.Compress),
-    VOLUME("Volume", Icons.Default.LocalDrink),
-    SPEED("Speed", Icons.Default.Speed),
-    DATA("Data", Icons.Default.Storage),
-    TIME("Time", Icons.Default.AccessTime),
-    TIME_ZONES("Time Zones", Icons.Default.Public),
-    BMI("BMI", Icons.Default.MonitorWeight)
+private enum class ConverterCategory(val label: String, val subtitle: String, val icon: ImageVector) {
+    LENGTH("Length", "m, km, mi, ft, in", Icons.Default.Height),
+    MASS("Mass", "kg, g, lb, oz, t", Icons.Default.Scale),
+    TEMPERATURE("Temperature", "°C, °F, K, °R", Icons.Default.Thermostat),
+    AREA("Area", "m², ha, acre, ft²", Icons.Default.Compress),
+    VOLUME("Volume", "L, mL, gal, cup", Icons.Default.LocalDrink),
+    SPEED("Speed", "km/h, mph, kn, Mach", Icons.Default.Speed),
+    DATA("Data", "B, KB, MB, GB, TiB", Icons.Default.Storage),
+    TIME("Time", "s, min, h, d, wk, yr", Icons.Default.AccessTime),
+    ANGLE("Angle", "deg, rad, grad, turn", Icons.Default.Explore),
+    ENERGY("Energy", "J, kcal, Wh, kWh, eV", Icons.Default.Bolt),
+    PRESSURE("Pressure", "Pa, bar, psi, atm", Icons.Default.TireRepair),
+    POWER("Power", "W, kW, MW, hp", Icons.Default.ElectricBolt),
+    FUEL("Fuel", "km/L, L/100km, MPG", Icons.Default.LocalGasStation),
+    NUMBER_BASE("Number Base", "Dec, Bin, Oct, Hex", Icons.Default.Code),
+    TIME_ZONES("Time Zones", "World Clocks & Diff", Icons.Default.Public),
+    BMI("BMI", "Body Mass Index", Icons.Default.MonitorWeight)
 }
 
 private data class UnitDef(
@@ -117,57 +131,121 @@ private val unitCatalog: Map<ConverterCategory, List<UnitDef>> = mapOf(
         linear("Kilometer", "km", 1000.0),
         linear("Centimeter", "cm", 0.01),
         linear("Millimeter", "mm", 0.001),
+        linear("Micrometer", "µm", 1e-6),
         linear("Mile", "mi", 1609.344),
         linear("Yard", "yd", 0.9144),
         linear("Foot", "ft", 0.3048),
-        linear("Inch", "in", 0.0254)
+        linear("Inch", "in", 0.0254),
+        linear("Nautical Mile", "nmi", 1852.0)
     ),
     ConverterCategory.MASS to listOf(
         linear("Kilogram", "kg", 1.0),
         linear("Gram", "g", 0.001),
         linear("Milligram", "mg", 1e-6),
         linear("Metric Ton", "t", 1000.0),
+        linear("Quintal", "q", 100.0),
         linear("Pound", "lb", 0.45359237),
-        linear("Ounce", "oz", 0.028349523125)
+        linear("Ounce", "oz", 0.028349523125),
+        linear("Stone", "st", 6.35029318)
     ),
     ConverterCategory.TEMPERATURE to listOf(
         UnitDef("Celsius", "°C", { it }, { it }),
         UnitDef("Fahrenheit", "°F", { (it - 32.0) * 5.0 / 9.0 }, { it * 9.0 / 5.0 + 32.0 }),
-        UnitDef("Kelvin", "K", { it - 273.15 }, { it + 273.15 })
+        UnitDef("Kelvin", "K", { it - 273.15 }, { it + 273.15 }),
+        UnitDef("Rankine", "°R", { (it - 491.67) * 5.0 / 9.0 }, { (it + 273.15) * 9.0 / 5.0 })
     ),
     ConverterCategory.AREA to listOf(
         linear("Square Meter", "m²", 1.0),
         linear("Square Kilometer", "km²", 1_000_000.0),
+        linear("Square Centimeter", "cm²", 0.0001),
         linear("Hectare", "ha", 10_000.0),
         linear("Acre", "ac", 4046.8564224),
-        linear("Square Foot", "ft²", 0.09290304)
+        linear("Square Foot", "ft²", 0.09290304),
+        linear("Square Yard", "yd²", 0.83612736),
+        linear("Square Mile", "mi²", 2_589_988.110336)
     ),
     ConverterCategory.VOLUME to listOf(
         linear("Liter", "L", 1.0),
         linear("Milliliter", "mL", 0.001),
         linear("Cubic Meter", "m³", 1000.0),
-        linear("US Gallon", "gal", 3.785411784),
-        linear("Cup", "cup", 0.2365882365)
+        linear("Teaspoon (US)", "tsp", 0.00492892159),
+        linear("Tablespoon (US)", "tbsp", 0.01478676478),
+        linear("Fluid Ounce (US)", "fl oz", 0.02957352956),
+        linear("Cup (US)", "cup", 0.2365882365),
+        linear("Pint (US)", "pt", 0.473176473),
+        linear("Quart (US)", "qt", 0.946352946),
+        linear("US Gallon", "gal", 3.785411784)
     ),
     ConverterCategory.SPEED to listOf(
         linear("Meters/sec", "m/s", 1.0),
         linear("Kilometers/hr", "km/h", 1.0 / 3.6),
         linear("Miles/hr", "mph", 0.44704),
-        linear("Knot", "kn", 0.514444)
+        linear("Knot", "kn", 0.514444),
+        linear("Feet/sec", "ft/s", 0.3048),
+        linear("Mach (sea level)", "Ma", 340.29)
     ),
     ConverterCategory.DATA to listOf(
+        linear("Bit", "b", 0.125),
         linear("Byte", "B", 1.0),
-        linear("Kilobyte", "KB", 1024.0),
-        linear("Megabyte", "MB", 1024.0 * 1024.0),
-        linear("Gigabyte", "GB", 1024.0 * 1024.0 * 1024.0),
-        linear("Terabyte", "TB", 1024.0 * 1024.0 * 1024.0 * 1024.0)
+        linear("Kilobyte (SI)", "KB", 1_000.0),
+        linear("Megabyte (SI)", "MB", 1_000_000.0),
+        linear("Gigabyte (SI)", "GB", 1_000_000_000.0),
+        linear("Terabyte (SI)", "TB", 1_000_000_000_000.0),
+        linear("Kibibyte", "KiB", 1024.0),
+        linear("Mebibyte", "MiB", 1024.0 * 1024.0),
+        linear("Gibibyte", "GiB", 1024.0 * 1024.0 * 1024.0),
+        linear("Tebibyte", "TiB", 1024.0 * 1024.0 * 1024.0 * 1024.0)
     ),
     ConverterCategory.TIME to listOf(
+        linear("Millisecond", "ms", 0.001),
         linear("Second", "s", 1.0),
         linear("Minute", "min", 60.0),
         linear("Hour", "h", 3600.0),
         linear("Day", "d", 86400.0),
-        linear("Week", "wk", 604800.0)
+        linear("Week", "wk", 604800.0),
+        linear("Month (avg)", "mo", 2_629_746.0),
+        linear("Year (365d)", "yr", 31_536_000.0)
+    ),
+    ConverterCategory.ANGLE to listOf(
+        linear("Degree", "°", 1.0),
+        linear("Radian", "rad", 180.0 / Math.PI),
+        linear("Gradian", "grad", 0.9),
+        linear("Arcminute", "′", 1.0 / 60.0),
+        linear("Arcsecond", "″", 1.0 / 3600.0),
+        linear("Turn / Revolution", "rev", 360.0)
+    ),
+    ConverterCategory.ENERGY to listOf(
+        linear("Joule", "J", 1.0),
+        linear("Kilojoule", "kJ", 1000.0),
+        linear("Calorie", "cal", 4.184),
+        linear("Kilocalorie", "kcal", 4184.0),
+        linear("Watt-hour", "Wh", 3600.0),
+        linear("Kilowatt-hour", "kWh", 3_600_000.0),
+        linear("BTU", "BTU", 1055.05585),
+        linear("Electronvolt", "eV", 1.602176634e-19)
+    ),
+    ConverterCategory.PRESSURE to listOf(
+        linear("Pascal", "Pa", 1.0),
+        linear("Kilopascal", "kPa", 1000.0),
+        linear("Megapascal", "MPa", 1_000_000.0),
+        linear("Bar", "bar", 100_000.0),
+        linear("Millibar / hPa", "mbar", 100.0),
+        linear("PSI", "psi", 6894.757293),
+        linear("Atmosphere", "atm", 101_325.0),
+        linear("mmHg / Torr", "mmHg", 133.322387)
+    ),
+    ConverterCategory.POWER to listOf(
+        linear("Watt", "W", 1.0),
+        linear("Kilowatt", "kW", 1000.0),
+        linear("Megawatt", "MW", 1_000_000.0),
+        linear("Horsepower (mech)", "hp", 745.699872),
+        linear("BTU / hour", "BTU/h", 0.29307107)
+    ),
+    ConverterCategory.FUEL to listOf(
+        UnitDef("Kilometers / Liter", "km/L", { it }, { it }),
+        UnitDef("Liters / 100 km", "L/100km", { if (it > 0) 100.0 / it else 0.0 }, { if (it > 0) 100.0 / it else 0.0 }),
+        linear("MPG (US)", "mpg US", 0.425143707),
+        linear("MPG (UK)", "mpg UK", 0.35400619)
     )
 )
 
@@ -175,176 +253,129 @@ private val unitCatalog: Map<ConverterCategory, List<UnitDef>> = mapOf(
 @Composable
 fun UnitConverterScreen(onOpenDrawer: () -> Unit) {
     val haptics = LocalHapticHelper.current
-    var selectedCategory by remember { mutableStateOf(ConverterCategory.LENGTH) }
-    var showCategorySheet by remember { mutableStateOf(false) }
+    var activeCategory by remember { mutableStateOf<ConverterCategory?>(null) }
+
+    BackHandler(enabled = activeCategory != null) {
+        haptics.tap()
+        activeCategory = null
+    }
 
     Scaffold(
         topBar = {
             TopAppBar(
-                title = { Text("Converter", maxLines = 1, overflow = TextOverflow.Ellipsis) },
-                navigationIcon = {
-                    IconButton(onClick = {
-                        haptics.tap()
-                        onOpenDrawer()
-                    }) {
-                        Icon(Icons.Default.Menu, contentDescription = "Menu")
-                    }
+                title = {
+                    Text(
+                        text = activeCategory?.label ?: "Converter",
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
                 },
-                actions = {
-                    FilledTonalButton(
-                        onClick = {
+                navigationIcon = {
+                    if (activeCategory != null) {
+                        IconButton(onClick = {
                             haptics.tap()
-                            showCategorySheet = true
-                        },
-                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
-                        modifier = Modifier.padding(end = 8.dp)
-                    ) {
-                        Icon(selectedCategory.icon, contentDescription = null, modifier = Modifier.size(18.dp))
-                        Spacer(Modifier.width(6.dp))
-                        Text(selectedCategory.label, maxLines = 1)
-                        Spacer(Modifier.width(2.dp))
-                        Icon(Icons.Default.ExpandMore, contentDescription = null, modifier = Modifier.size(18.dp))
+                            activeCategory = null
+                        }) {
+                            Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "All categories")
+                        }
+                    } else {
+                        IconButton(onClick = {
+                            haptics.tap()
+                            onOpenDrawer()
+                        }) {
+                            Icon(Icons.Default.Menu, contentDescription = "Menu")
+                        }
                     }
                 }
             )
         }
     ) { innerPadding ->
-        Column(
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(innerPadding)
-                .verticalScroll(rememberScrollState())
-                .padding(16.dp),
-            verticalArrangement = Arrangement.spacedBy(14.dp)
-        ) {
-            // Single-view Category Selector Banner (opens all 10 tools in one grid!)
-            Surface(
-                shape = RoundedCornerShape(18.dp),
-                color = MaterialTheme.colorScheme.surfaceContainerHigh,
+        val cat = activeCategory
+        if (cat == null) {
+            // First Screen: Clean Category Grid (no duplicate header selector!)
+            LazyVerticalGrid(
+                columns = GridCells.Fixed(2),
+                contentPadding = PaddingValues(16.dp),
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp),
                 modifier = Modifier
-                    .fillMaxWidth()
-                    .clickable {
-                        haptics.tap()
-                        showCategorySheet = true
-                    }
+                    .fillMaxSize()
+                    .padding(innerPadding)
             ) {
-                Row(
-                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween
-                ) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
+                items(ConverterCategory.entries) { item ->
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(20.dp))
+                            .background(MaterialTheme.colorScheme.surfaceContainerHigh)
+                            .clickable {
+                                haptics.tap()
+                                activeCategory = item
+                            }
+                            .padding(16.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
                         Icon(
-                            Icons.Default.Apps,
+                            imageVector = item.icon,
                             contentDescription = null,
-                            tint = MaterialTheme.colorScheme.primary
+                            tint = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.size(26.dp)
                         )
-                        Spacer(Modifier.width(12.dp))
-                        Column {
-                            Text("Category", style = MaterialTheme.typography.labelMedium)
-                            Text(
-                                selectedCategory.label,
-                                style = MaterialTheme.typography.titleMedium,
-                                fontWeight = FontWeight.SemiBold
-                            )
-                        }
+                        Text(
+                            text = item.label,
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.SemiBold,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        Text(
+                            text = item.subtitle,
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
                     }
-                    Text(
-                        "View All (${ConverterCategory.entries.size})",
-                        style = MaterialTheme.typography.labelLarge,
-                        color = MaterialTheme.colorScheme.primary
-                    )
                 }
             }
-
-            when (selectedCategory) {
-                ConverterCategory.TIME_ZONES -> TimeZoneConverterContent()
-                ConverterCategory.BMI -> BmiConverterContent()
-                else -> StandardUnitConverterContent(selectedCategory)
-            }
-        }
-    }
-
-    if (showCategorySheet) {
-        ModalBottomSheet(onDismissRequest = { showCategorySheet = false }) {
+        } else {
             Column(
                 modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 16.dp, vertical = 8.dp)
+                    .fillMaxSize()
+                    .padding(innerPadding)
+                    .verticalScroll(rememberScrollState())
+                    .padding(16.dp),
+                verticalArrangement = Arrangement.spacedBy(14.dp)
             ) {
-                Text(
-                    "All Converters & Tools",
-                    style = MaterialTheme.typography.titleLarge,
-                    fontWeight = FontWeight.Bold,
-                    modifier = Modifier.padding(horizontal = 4.dp, vertical = 6.dp)
-                )
-                Spacer(Modifier.height(6.dp))
-                LazyVerticalGrid(
-                    columns = GridCells.Fixed(2),
-                    horizontalArrangement = Arrangement.spacedBy(10.dp),
-                    verticalArrangement = Arrangement.spacedBy(10.dp),
-                    modifier = Modifier.height(380.dp)
-                ) {
-                    items(ConverterCategory.entries) { cat ->
-                        val isSelected = cat == selectedCategory
-                        val bg = if (isSelected) MaterialTheme.colorScheme.primaryContainer
-                        else MaterialTheme.colorScheme.surfaceContainerHigh
-                        val fg = if (isSelected) MaterialTheme.colorScheme.onPrimaryContainer
-                        else MaterialTheme.colorScheme.onSurface
-
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clip(RoundedCornerShape(16.dp))
-                                .background(bg)
-                                .clickable {
-                                    haptics.tap()
-                                    selectedCategory = cat
-                                    showCategorySheet = false
-                                }
-                                .padding(horizontal = 14.dp, vertical = 14.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Icon(cat.icon, contentDescription = null, tint = fg, modifier = Modifier.size(22.dp))
-                            Spacer(Modifier.width(10.dp))
-                            Text(
-                                text = cat.label,
-                                style = MaterialTheme.typography.titleMedium,
-                                color = fg,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                        }
-                    }
+                when (cat) {
+                    ConverterCategory.NUMBER_BASE -> NumberBaseConverterContent()
+                    ConverterCategory.TIME_ZONES -> TimeZoneConverterContent()
+                    ConverterCategory.BMI -> BmiConverterContent()
+                    else -> MultiOutputUnitConverterContent(cat)
                 }
-                Spacer(Modifier.height(16.dp))
             }
         }
     }
 }
 
 @Composable
-private fun StandardUnitConverterContent(category: ConverterCategory) {
+private fun MultiOutputUnitConverterContent(category: ConverterCategory) {
+    val context = LocalContext.current
     val haptics = LocalHapticHelper.current
     val units = remember(category) { unitCatalog[category].orEmpty() }
     var fromIndex by remember(category) { mutableIntStateOf(0) }
-    var toIndex by remember(category) { mutableIntStateOf(if (units.size > 1) 1 else 0) }
     var inputText by remember { mutableStateOf("1") }
 
     val fromUnit = units.getOrElse(fromIndex) { units.first() }
-    val toUnit = units.getOrElse(toIndex) { units.first() }
-
-    val convertedText = remember(inputText, fromUnit, toUnit) {
-        val value = inputText.toDoubleOrNull() ?: return@remember "—"
-        val base = fromUnit.toBase(value)
-        val out = toUnit.fromBase(base)
-        ExpressionEvaluator.formatResult(out)
+    val inputValue = inputText.toDoubleOrNull()
+    val baseValue = remember(inputValue, fromUnit) {
+        inputValue?.let { fromUnit.toBase(it) }
     }
 
     Card(
-        shape = RoundedCornerShape(24.dp),
+        shape = RoundedCornerShape(22.dp),
         colors = CardDefaults.cardColors(
-            containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f)
+            containerColor = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f)
         )
     ) {
         Column(
@@ -352,7 +383,7 @@ private fun StandardUnitConverterContent(category: ConverterCategory) {
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
             UnitSelector(
-                label = "From",
+                label = "Input Unit",
                 units = units,
                 selectedIndex = fromIndex,
                 onSelect = {
@@ -363,7 +394,7 @@ private fun StandardUnitConverterContent(category: ConverterCategory) {
             OutlinedTextField(
                 value = inputText,
                 onValueChange = { inputText = it },
-                label = { Text("Value (${fromUnit.symbol})") },
+                label = { Text("Enter value (${fromUnit.symbol})") },
                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
                 singleLine = true,
                 modifier = Modifier.fillMaxWidth()
@@ -371,49 +402,135 @@ private fun StandardUnitConverterContent(category: ConverterCategory) {
         }
     }
 
-    Row(
-        modifier = Modifier.fillMaxWidth(),
-        horizontalArrangement = Arrangement.Center
-    ) {
-        FilledTonalButton(onClick = {
-            haptics.tap()
-            val tmp = fromIndex
-            fromIndex = toIndex
-            toIndex = tmp
-        }) {
-            Icon(Icons.Default.SwapVert, contentDescription = "Swap units")
-            Spacer(Modifier.width(6.dp))
-            Text("Swap")
+    Text(
+        "All Converted Outputs (tap to copy)",
+        style = MaterialTheme.typography.titleMedium,
+        fontWeight = FontWeight.SemiBold
+    )
+
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        units.forEachIndexed { idx, target ->
+            val converted = if (baseValue != null) {
+                ExpressionEvaluator.formatResult(target.fromBase(baseValue))
+            } else "—"
+            val isSame = idx == fromIndex
+
+            Card(
+                shape = RoundedCornerShape(16.dp),
+                colors = CardDefaults.cardColors(
+                    containerColor = if (isSame) MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.6f)
+                    else MaterialTheme.colorScheme.surfaceContainerHigh
+                ),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clickable {
+                        if (converted != "—") {
+                            haptics.tap()
+                            val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+                            cm.setPrimaryClip(ClipData.newPlainText(target.name, converted))
+                            Toast.makeText(context, "Copied $converted ${target.symbol}", Toast.LENGTH_SHORT).show()
+                        }
+                    }
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp, vertical = 14.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(target.name, style = MaterialTheme.typography.titleMedium)
+                        Text(
+                            target.symbol,
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                    Text(
+                        text = "$converted ${target.symbol}",
+                        style = MaterialTheme.typography.titleLarge,
+                        fontWeight = FontWeight.Bold,
+                        color = MaterialTheme.colorScheme.primary
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun NumberBaseConverterContent() {
+    val context = LocalContext.current
+    val haptics = LocalHapticHelper.current
+    val bases = listOf("Decimal (10)" to 10, "Binary (2)" to 2, "Octal (8)" to 8, "Hexadecimal (16)" to 16)
+    var selectedBaseIdx by remember { mutableIntStateOf(0) }
+    var inputText by remember { mutableStateOf("255") }
+
+    val radix = bases[selectedBaseIdx].second
+    val parsedLong = remember(inputText, radix) {
+        inputText.trim().takeIf { it.isNotEmpty() }?.let { runCatching { it.toLong(radix) }.getOrNull() }
+    }
+
+    SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
+        bases.forEachIndexed { idx, (label, _) ->
+            SegmentedButton(
+                selected = selectedBaseIdx == idx,
+                onClick = {
+                    haptics.tap()
+                    selectedBaseIdx = idx
+                },
+                shape = SegmentedButtonDefaults.itemShape(idx, bases.size)
+            ) {
+                Text(label.substringBefore(" "))
+            }
         }
     }
 
-    Card(
-        shape = RoundedCornerShape(24.dp),
-        colors = CardDefaults.cardColors(
-            containerColor = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f)
-        )
-    ) {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(16.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp)
-        ) {
-            UnitSelector(
-                label = "To",
-                units = units,
-                selectedIndex = toIndex,
-                onSelect = {
-                    haptics.tap()
-                    toIndex = it
+    OutlinedTextField(
+        value = inputText,
+        onValueChange = { inputText = it.uppercase() },
+        label = { Text("Enter ${bases[selectedBaseIdx].first}") },
+        singleLine = true,
+        modifier = Modifier.fillMaxWidth()
+    )
+
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        bases.forEach { (label, targetRadix) ->
+            val out = parsedLong?.toString(targetRadix)?.uppercase() ?: "Invalid"
+            Card(
+                shape = RoundedCornerShape(16.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clickable {
+                        if (parsedLong != null) {
+                            haptics.tap()
+                            val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+                            cm.setPrimaryClip(ClipData.newPlainText(label, out))
+                            Toast.makeText(context, "Copied $out", Toast.LENGTH_SHORT).show()
+                        }
+                    }
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(16.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(label, style = MaterialTheme.typography.titleMedium)
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text(
+                            out,
+                            style = MaterialTheme.typography.titleLarge,
+                            fontWeight = FontWeight.Bold,
+                            color = MaterialTheme.colorScheme.primary
+                        )
+                        Spacer(Modifier.width(8.dp))
+                        Icon(Icons.Default.ContentCopy, contentDescription = "Copy", modifier = Modifier.size(18.dp))
+                    }
                 }
-            )
-            Text(
-                text = "$convertedText ${toUnit.symbol}",
-                style = MaterialTheme.typography.headlineMedium,
-                fontWeight = FontWeight.Bold,
-                color = MaterialTheme.colorScheme.onPrimaryContainer
-            )
+            }
         }
     }
 }
@@ -480,8 +597,8 @@ private val worldZones = listOf(
 @Composable
 private fun TimeZoneConverterContent() {
     val haptics = LocalHapticHelper.current
-    var fromZoneIdx by remember { mutableIntStateOf(1) } // IST
-    var toZoneIdx by remember { mutableIntStateOf(4) } // New York
+    var fromZoneIdx by remember { mutableIntStateOf(1) }
+    var toZoneIdx by remember { mutableIntStateOf(4) }
     var offsetMinutes by remember { mutableFloatStateOf(0f) }
 
     val baseInstant = remember(offsetMinutes) {
@@ -496,7 +613,6 @@ private fun TimeZoneConverterContent() {
     val toZdt = ZonedDateTime.ofInstant(baseInstant, ZoneId.of(toZone.zoneId))
     val diffHours = (toZdt.offset.totalSeconds - fromZdt.offset.totalSeconds) / 3600.0
 
-    // Direct From -> To comparison card
     Card(
         shape = RoundedCornerShape(24.dp),
         colors = CardDefaults.cardColors(
@@ -557,9 +673,7 @@ private fun TimeZoneConverterContent() {
 
     Card(
         shape = RoundedCornerShape(20.dp),
-        colors = CardDefaults.cardColors(
-            containerColor = MaterialTheme.colorScheme.surfaceContainerHigh
-        )
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerHigh)
     ) {
         Column(modifier = Modifier.padding(14.dp)) {
             Row(

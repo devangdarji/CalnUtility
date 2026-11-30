@@ -1,14 +1,18 @@
 package com.calnutility.app.features.screentime
 
+import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
+import android.media.AudioAttributes
+import android.media.RingtoneManager
 import android.os.Build
 import androidx.core.app.NotificationCompat
 import androidx.work.CoroutineWorker
 import androidx.work.ExistingPeriodicWorkPolicy
+import androidx.work.OneTimeWorkRequestBuilder
 import androidx.work.PeriodicWorkRequestBuilder
 import androidx.work.WorkManager
 import androidx.work.WorkerParameters
@@ -39,7 +43,7 @@ class ScreenTimeMonitorWorker(
 
         val totalMinutesToday = TimeUnit.MILLISECONDS.toMinutes(summary.todayTotalMillis).toInt()
         if (totalMinutesToday >= settings.dailyScreenTimeLimitMinutes) {
-            val dailyFlag = "daily_$todayKey"
+            val dailyFlag = "daily_${todayKey}_${settings.dailyScreenTimeLimitMinutes}"
             if (!alertPrefs.getBoolean(dailyFlag, false)) {
                 sendAlert(
                     context = context,
@@ -56,7 +60,7 @@ class ScreenTimeMonitorWorker(
             val usage = summary.todayApps.find { it.packageName == limit.packageName } ?: continue
             val usedMin = TimeUnit.MILLISECONDS.toMinutes(usage.totalMillis).toInt()
             if (usedMin >= limit.limitMinutes) {
-                val appFlag = "app_${limit.packageName}_$todayKey"
+                val appFlag = "app_${limit.packageName}_${todayKey}_${limit.limitMinutes}"
                 if (!alertPrefs.getBoolean(appFlag, false)) {
                     sendAlert(
                         context = context,
@@ -73,15 +77,24 @@ class ScreenTimeMonitorWorker(
     }
 
     private fun sendAlert(context: Context, notifId: Int, title: String, body: String) {
-        val channelId = "calnutility_screentime"
+        val channelId = "calnutility_screentime_v2"
         val nm = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && nm.getNotificationChannel(channelId) == null) {
+            val ringUri = RingtoneManager.getDefaultUri(RingtoneManager.TYPE_NOTIFICATION)
+            val attrs = AudioAttributes.Builder()
+                .setUsage(AudioAttributes.USAGE_NOTIFICATION)
+                .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
+                .build()
             nm.createNotificationChannel(
                 NotificationChannel(
                     channelId,
-                    "Screen Time Alerts",
+                    "Screen Time Limit Alerts",
                     NotificationManager.IMPORTANCE_HIGH
-                )
+                ).apply {
+                    enableVibration(true)
+                    setSound(ringUri, attrs)
+                    lockscreenVisibility = Notification.VISIBILITY_PUBLIC
+                }
             )
         }
         val pi = PendingIntent.getActivity(
@@ -95,7 +108,8 @@ class ScreenTimeMonitorWorker(
             .setContentTitle(title)
             .setContentText(body)
             .setStyle(NotificationCompat.BigTextStyle().bigText(body))
-            .setPriority(NotificationCompat.PRIORITY_HIGH)
+            .setPriority(NotificationCompat.PRIORITY_MAX)
+            .setDefaults(NotificationCompat.DEFAULT_ALL)
             .setAutoCancel(true)
             .setContentIntent(pi)
             .build()
@@ -106,13 +120,16 @@ class ScreenTimeMonitorWorker(
         private const val WORK_NAME = "calnutility_screentime_monitor"
 
         fun schedule(context: Context) {
-            val req = PeriodicWorkRequestBuilder<ScreenTimeMonitorWorker>(15, TimeUnit.MINUTES)
+            val wm = WorkManager.getInstance(context)
+            val periodic = PeriodicWorkRequestBuilder<ScreenTimeMonitorWorker>(15, TimeUnit.MINUTES)
                 .build()
-            WorkManager.getInstance(context).enqueueUniquePeriodicWork(
+            wm.enqueueUniquePeriodicWork(
                 WORK_NAME,
-                ExistingPeriodicWorkPolicy.KEEP,
-                req
+                ExistingPeriodicWorkPolicy.UPDATE,
+                periodic
             )
+            // Also run an immediate check right now
+            wm.enqueue(OneTimeWorkRequestBuilder<ScreenTimeMonitorWorker>().build())
         }
     }
 }

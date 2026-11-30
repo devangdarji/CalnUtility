@@ -7,6 +7,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -19,11 +20,14 @@ import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.DatePicker
 import androidx.compose.material3.DatePickerDialog
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.ExposedDropdownMenuBox
+import androidx.compose.material3.ExposedDropdownMenuDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.MenuAnchorType
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.PrimaryTabRow
 import androidx.compose.material3.Scaffold
@@ -41,6 +45,7 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
@@ -51,10 +56,14 @@ import com.calnutility.app.core.haptics.LocalHapticHelper
 import java.text.NumberFormat
 import java.time.Instant
 import java.time.LocalDate
+import java.time.Month
 import java.time.Period
+import java.time.YearMonth
 import java.time.ZoneOffset
 import java.time.format.DateTimeFormatter
+import java.time.format.TextStyle
 import java.time.temporal.ChronoUnit
+import java.util.Locale
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -121,7 +130,6 @@ private fun AgeCalculatorTab() {
     DateSelectorField(
         label = "Date of Birth",
         date = birthDate,
-        placeholder = "Tap to choose Date of Birth",
         onDateSelected = { birthDate = it }
     )
 
@@ -143,7 +151,6 @@ private fun AgeCalculatorTab() {
     val daysToNextBirthday = ChronoUnit.DAYS.between(today, nextBirthday)
     val nf = remember { NumberFormat.getIntegerInstance() }
 
-    // Primary Tile: {Years, Months, Days}
     Card(
         shape = RoundedCornerShape(22.dp),
         colors = CardDefaults.cardColors(
@@ -164,7 +171,6 @@ private fun AgeCalculatorTab() {
         }
     }
 
-    // Separate Tiles for Total Days & Total Hours
     Row(
         modifier = Modifier.fillMaxWidth(),
         horizontalArrangement = Arrangement.spacedBy(12.dp)
@@ -183,7 +189,6 @@ private fun AgeCalculatorTab() {
         )
     }
 
-    // Separate Tiles for Total Months & Total Weeks
     Row(
         modifier = Modifier.fillMaxWidth(),
         horizontalArrangement = Arrangement.spacedBy(12.dp)
@@ -202,7 +207,6 @@ private fun AgeCalculatorTab() {
         )
     }
 
-    // Separate Tile for Next Birthday
     StatTile(
         title = "Next Birthday",
         value = "In $daysToNextBirthday days",
@@ -253,8 +257,8 @@ private fun DateDifferenceTab() {
     var startDate by remember { mutableStateOf<LocalDate?>(null) }
     var endDate by remember { mutableStateOf<LocalDate?>(null) }
 
-    DateSelectorField("Start Date", startDate, "Tap to select Start Date") { startDate = it }
-    DateSelectorField("End Date", endDate, "Tap to select End Date") { endDate = it }
+    DateSelectorField("Start Date", startDate) { startDate = it }
+    DateSelectorField("End Date", endDate) { endDate = it }
 
     val s = startDate ?: return
     val e = endDate ?: return
@@ -297,7 +301,7 @@ private fun AddSubtractDaysTab() {
     var isAdd by remember { mutableStateOf(true) }
     var daysText by remember { mutableStateOf("") }
 
-    DateSelectorField("Reference Date", baseDate, "Tap to pick date") { baseDate = it }
+    DateSelectorField("Reference Date", baseDate) { baseDate = it }
 
     SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
         SegmentedButton(
@@ -341,53 +345,108 @@ private fun AddSubtractDaysTab() {
     )
 }
 
+/**
+ * Provides direct Day, Month, and Year dropdowns plus a Calendar button so picking any birth year is instant.
+ */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun DateSelectorField(
     label: String,
     date: LocalDate?,
-    placeholder: String,
     onDateSelected: (LocalDate) -> Unit
 ) {
     val haptics = LocalHapticHelper.current
-    var showPicker by remember { mutableStateOf(false) }
-    val formatter = remember { DateTimeFormatter.ofPattern("dd MMM yyyy") }
+    var showCalendarDialog by remember { mutableStateOf(false) }
 
-    OutlinedButton(
-        onClick = {
-            haptics.tap()
-            showPicker = true
-        },
-        modifier = Modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(16.dp)
-    ) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(vertical = 8.dp),
-            horizontalArrangement = Arrangement.SpaceBetween
-        ) {
-            Column {
-                Text(label, style = MaterialTheme.typography.labelMedium)
-                Spacer(Modifier.height(2.dp))
-                Text(
-                    text = date?.format(formatter) ?: placeholder,
-                    style = MaterialTheme.typography.titleMedium,
-                    color = if (date == null) MaterialTheme.colorScheme.onSurfaceVariant
-                    else MaterialTheme.colorScheme.onSurface
-                )
-            }
-            Icon(Icons.Default.CalendarMonth, contentDescription = null)
+    val currentYear = remember { LocalDate.now().year }
+    val years = remember(currentYear) { (currentYear downTo 1900).toList() }
+    val months = remember { Month.entries }
+
+    var selectedDay by remember(date) { mutableStateOf(date?.dayOfMonth) }
+    var selectedMonth by remember(date) { mutableStateOf(date?.month) }
+    var selectedYear by remember(date) { mutableStateOf(date?.year) }
+
+    fun emitIfComplete(d: Int?, m: Month?, y: Int?) {
+        if (d != null && m != null && y != null) {
+            val maxDay = YearMonth.of(y, m).lengthOfMonth()
+            onDateSelected(LocalDate.of(y, m, d.coerceIn(1, maxDay)))
         }
     }
 
-    if (showPicker) {
+    Card(
+        shape = RoundedCornerShape(18.dp),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerHigh),
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(label, style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary)
+                IconButton(onClick = {
+                    haptics.tap()
+                    showCalendarDialog = true
+                }) {
+                    Icon(Icons.Default.CalendarMonth, contentDescription = "Open calendar picker")
+                }
+            }
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                val maxDay = if (selectedYear != null && selectedMonth != null) {
+                    YearMonth.of(selectedYear!!, selectedMonth!!).lengthOfMonth()
+                } else 31
+
+                SimpleDropdownPicker(
+                    label = "Day",
+                    selectedText = selectedDay?.toString() ?: "DD",
+                    items = (1..maxDay).map { it.toString() },
+                    modifier = Modifier.weight(0.9f)
+                ) { idx ->
+                    haptics.tap()
+                    val d = idx + 1
+                    selectedDay = d
+                    emitIfComplete(d, selectedMonth, selectedYear)
+                }
+
+                SimpleDropdownPicker(
+                    label = "Month",
+                    selectedText = selectedMonth?.getDisplayName(TextStyle.SHORT, Locale.getDefault()) ?: "MM",
+                    items = months.map { it.getDisplayName(TextStyle.SHORT, Locale.getDefault()) },
+                    modifier = Modifier.weight(1.1f)
+                ) { idx ->
+                    haptics.tap()
+                    val m = months[idx]
+                    selectedMonth = m
+                    emitIfComplete(selectedDay, m, selectedYear)
+                }
+
+                SimpleDropdownPicker(
+                    label = "Year",
+                    selectedText = selectedYear?.toString() ?: "YYYY",
+                    items = years.map { it.toString() },
+                    modifier = Modifier.weight(1.2f)
+                ) { idx ->
+                    haptics.tap()
+                    val y = years[idx]
+                    selectedYear = y
+                    emitIfComplete(selectedDay, selectedMonth, y)
+                }
+            }
+        }
+    }
+
+    if (showCalendarDialog) {
         val initial = date ?: LocalDate.now()
         val state = rememberDatePickerState(
             initialSelectedDateMillis = initial.atStartOfDay(ZoneOffset.UTC).toInstant().toEpochMilli()
         )
         DatePickerDialog(
-            onDismissRequest = { showPicker = false },
+            onDismissRequest = { showCalendarDialog = false },
             confirmButton = {
                 TextButton(onClick = {
                     haptics.tap()
@@ -395,14 +454,58 @@ private fun DateSelectorField(
                         val picked = Instant.ofEpochMilli(millis).atZone(ZoneOffset.UTC).toLocalDate()
                         onDateSelected(picked)
                     }
-                    showPicker = false
+                    showCalendarDialog = false
                 }) { Text("OK") }
             },
             dismissButton = {
-                TextButton(onClick = { showPicker = false }) { Text("Cancel") }
+                TextButton(onClick = { showCalendarDialog = false }) { Text("Cancel") }
             }
         ) {
             DatePicker(state = state)
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun SimpleDropdownPicker(
+    label: String,
+    selectedText: String,
+    items: List<String>,
+    modifier: Modifier = Modifier,
+    onSelect: (Int) -> Unit
+) {
+    var expanded by remember { mutableStateOf(false) }
+    ExposedDropdownMenuBox(
+        expanded = expanded,
+        onExpandedChange = { expanded = !expanded },
+        modifier = modifier
+    ) {
+        OutlinedTextField(
+            value = selectedText,
+            onValueChange = {},
+            readOnly = true,
+            label = { Text(label) },
+            trailingIcon = { ExposedDropdownMenuDefaults.TrailingIcon(expanded = expanded) },
+            singleLine = true,
+            modifier = Modifier
+                .fillMaxWidth()
+                .menuAnchor(MenuAnchorType.PrimaryNotEditable)
+        )
+        ExposedDropdownMenu(
+            expanded = expanded,
+            onDismissRequest = { expanded = false },
+            modifier = Modifier.heightIn(max = 280.dp)
+        ) {
+            items.forEachIndexed { idx, text ->
+                DropdownMenuItem(
+                    text = { Text(text) },
+                    onClick = {
+                        onSelect(idx)
+                        expanded = false
+                    }
+                )
+            }
         }
     }
 }

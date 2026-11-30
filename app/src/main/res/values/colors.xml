@@ -1,5 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <!-- Muted, subtle slate-teal background -->
-    <color name="ic_launcher_bg">#273B37</color>
+    <!-- Pure matte charcoal-black background -->
+    <color name="ic_launcher_bg">#111111</color>
 </resources>
