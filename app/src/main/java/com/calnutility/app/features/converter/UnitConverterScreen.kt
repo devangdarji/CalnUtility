@@ -411,7 +411,7 @@ private fun MultiOutputUnitConverterContent(category: ConverterCategory) {
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
         units.forEachIndexed { idx, target ->
             val converted = if (baseValue != null) {
-                ExpressionEvaluator.formatResult(target.fromBase(baseValue))
+                ExpressionEvaluator.formatConverterResult(target.fromBase(baseValue))
             } else "—"
             val isSame = idx == fromIndex
 
@@ -439,19 +439,32 @@ private fun MultiOutputUnitConverterContent(category: ConverterCategory) {
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(target.name, style = MaterialTheme.typography.titleMedium)
+                    Column(
+                        modifier = Modifier
+                            .weight(1f)
+                            .padding(end = 12.dp)
+                    ) {
                         Text(
-                            target.symbol,
+                            text = target.name,
+                            style = MaterialTheme.typography.titleMedium,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        Text(
+                            text = target.symbol,
                             style = MaterialTheme.typography.labelMedium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                            softWrap = false
                         )
                     }
                     Text(
                         text = "$converted ${target.symbol}",
                         style = MaterialTheme.typography.titleLarge,
                         fontWeight = FontWeight.Bold,
-                        color = MaterialTheme.colorScheme.primary
+                        color = MaterialTheme.colorScheme.primary,
+                        maxLines = 1,
+                        softWrap = false
                     )
                 }
             }
@@ -463,26 +476,50 @@ private fun MultiOutputUnitConverterContent(category: ConverterCategory) {
 private fun NumberBaseConverterContent() {
     val context = LocalContext.current
     val haptics = LocalHapticHelper.current
-    val bases = listOf("Decimal (10)" to 10, "Binary (2)" to 2, "Octal (8)" to 8, "Hexadecimal (16)" to 16)
+    val bases = listOf(
+        Triple("DEC", "Decimal (10)", 10),
+        Triple("BIN", "Binary (2)", 2),
+        Triple("OCT", "Octal (8)", 8),
+        Triple("HEX", "Hexadecimal (16)", 16)
+    )
     var selectedBaseIdx by remember { mutableIntStateOf(0) }
     var inputText by remember { mutableStateOf("255") }
 
-    val radix = bases[selectedBaseIdx].second
+    val radix = bases[selectedBaseIdx].third
     val parsedLong = remember(inputText, radix) {
         inputText.trim().takeIf { it.isNotEmpty() }?.let { runCatching { it.toLong(radix) }.getOrNull() }
     }
 
-    SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
-        bases.forEachIndexed { idx, (label, _) ->
-            SegmentedButton(
-                selected = selectedBaseIdx == idx,
-                onClick = {
-                    haptics.tap()
-                    selectedBaseIdx = idx
-                },
-                shape = SegmentedButtonDefaults.itemShape(idx, bases.size)
+    // Equal-width pill row for DEC / BIN / OCT / HEX
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.spacedBy(8.dp)
+    ) {
+        bases.forEachIndexed { idx, (shortLabel, _, _) ->
+            val selected = selectedBaseIdx == idx
+            androidx.compose.foundation.layout.Box(
+                modifier = Modifier
+                    .weight(1f)
+                    .height(42.dp)
+                    .clip(RoundedCornerShape(50))
+                    .background(
+                        if (selected) MaterialTheme.colorScheme.primary
+                        else MaterialTheme.colorScheme.surfaceContainerHigh
+                    )
+                    .clickable {
+                        haptics.tap()
+                        selectedBaseIdx = idx
+                    },
+                contentAlignment = Alignment.Center
             ) {
-                Text(label.substringBefore(" "))
+                Text(
+                    text = shortLabel,
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.Bold,
+                    color = if (selected) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurface,
+                    maxLines = 1,
+                    softWrap = false
+                )
             }
         }
     }
@@ -490,13 +527,13 @@ private fun NumberBaseConverterContent() {
     OutlinedTextField(
         value = inputText,
         onValueChange = { inputText = it.uppercase() },
-        label = { Text("Enter ${bases[selectedBaseIdx].first}") },
+        label = { Text("Enter ${bases[selectedBaseIdx].second}") },
         singleLine = true,
         modifier = Modifier.fillMaxWidth()
     )
 
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        bases.forEach { (label, targetRadix) ->
+        bases.forEach { (_, fullLabel, targetRadix) ->
             val out = parsedLong?.toString(targetRadix)?.uppercase() ?: "Invalid"
             Card(
                 shape = RoundedCornerShape(16.dp),
@@ -506,7 +543,7 @@ private fun NumberBaseConverterContent() {
                         if (parsedLong != null) {
                             haptics.tap()
                             val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
-                            cm.setPrimaryClip(ClipData.newPlainText(label, out))
+                            cm.setPrimaryClip(ClipData.newPlainText(fullLabel, out))
                             Toast.makeText(context, "Copied $out", Toast.LENGTH_SHORT).show()
                         }
                     }
@@ -518,13 +555,20 @@ private fun NumberBaseConverterContent() {
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Text(label, style = MaterialTheme.typography.titleMedium)
+                    Text(
+                        fullLabel,
+                        style = MaterialTheme.typography.titleMedium,
+                        maxLines = 1,
+                        modifier = Modifier.padding(end = 10.dp)
+                    )
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Text(
                             out,
                             style = MaterialTheme.typography.titleLarge,
                             fontWeight = FontWeight.Bold,
-                            color = MaterialTheme.colorScheme.primary
+                            color = MaterialTheme.colorScheme.primary,
+                            maxLines = 1,
+                            softWrap = false
                         )
                         Spacer(Modifier.width(8.dp))
                         Icon(Icons.Default.ContentCopy, contentDescription = "Copy", modifier = Modifier.size(18.dp))

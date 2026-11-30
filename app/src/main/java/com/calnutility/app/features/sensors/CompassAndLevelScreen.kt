@@ -601,10 +601,18 @@ private fun LevelerTab(
         }
     }
 
+    val isHorizontalEdge = remember(verticalTilt) {
+        val a = abs(verticalTilt)
+        a in 45f..135f
+    }
+
+    val isHorizAxisZero = roll.roundToInt() == 0
+    val isVertAxisZero = pitch.roundToInt() == 0
+
     val isLevel = if (isHorizonMode) {
         horizonDeg.roundToInt() == 0
     } else {
-        pitch.roundToInt() == 0 && roll.roundToInt() == 0
+        isVertAxisZero && isHorizAxisZero
     }
 
     var wasLevel by remember { mutableStateOf(false) }
@@ -727,19 +735,20 @@ private fun LevelerTab(
                     )
 
                     val crossLen = 14.dp.toPx()
-                    val crossColor = if (isLevel) AlignedGreen else onSurface.copy(alpha = 0.85f)
+                    val hColor = if (isLevel || isHorizAxisZero) AlignedGreen else onSurface.copy(alpha = 0.85f)
+                    val vColor = if (isLevel || isVertAxisZero) AlignedGreen else onSurface.copy(alpha = 0.85f)
                     drawLine(
-                        color = crossColor,
+                        color = hColor,
                         start = Offset(cx - crossLen, cy),
                         end = Offset(cx + crossLen, cy),
-                        strokeWidth = 2.dp.toPx(),
+                        strokeWidth = 2.5.dp.toPx(),
                         cap = StrokeCap.Round
                     )
                     drawLine(
-                        color = crossColor,
+                        color = vColor,
                         start = Offset(cx, cy - crossLen),
                         end = Offset(cx, cy + crossLen),
-                        strokeWidth = 2.dp.toPx(),
+                        strokeWidth = 2.5.dp.toPx(),
                         cap = StrokeCap.Round
                     )
                 }
@@ -748,48 +757,54 @@ private fun LevelerTab(
 
         Column(
             horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.spacedBy(16.dp)
+            verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
-            if (!isHorizonMode) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceEvenly
-                ) {
-                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                        Text(
-                            "Vertical",
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                        Spacer(Modifier.height(4.dp))
-                        Text(
-                            text = "${pitch.roundToInt()}°",
-                            fontSize = 32.sp,
-                            fontWeight = FontWeight.Light,
-                            color = if (isLevel) AlignedGreen else onSurface
-                        )
-                    }
-                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                        Text(
-                            "Horizontal",
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                        Spacer(Modifier.height(4.dp))
-                        Text(
-                            text = "${roll.roundToInt()}°",
-                            fontSize = 32.sp,
-                            fontWeight = FontWeight.Light,
-                            color = if (isLevel) AlignedGreen else onSurface
-                        )
-                    }
-                }
-            } else {
+            if (isHorizonMode) {
                 Text(
-                    text = if (isLevel) "Perfectly Level" else "Vertical / Horizon Tilt",
+                    text = when {
+                        isLevel && isHorizontalEdge -> "Horizontally Level"
+                        isLevel -> "Vertically Level"
+                        isHorizontalEdge -> "Horizontal Edge Tilt"
+                        else -> "Vertical Plumb Tilt"
+                    },
                     style = MaterialTheme.typography.titleMedium,
                     color = if (isLevel) AlignedGreen else MaterialTheme.colorScheme.onSurfaceVariant
                 )
+            }
+
+            // Always show BOTH X (Horizontal) and Y (Vertical) degrees in both modes!
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceEvenly
+            ) {
+                Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                    Text(
+                        "Vertical (Y)",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    Spacer(Modifier.height(2.dp))
+                    Text(
+                        text = "${pitch.roundToInt()}°",
+                        fontSize = 30.sp,
+                        fontWeight = FontWeight.Light,
+                        color = if (isLevel || (!isHorizonMode && isVertAxisZero) || (isHorizonMode && !isHorizontalEdge && isLevel)) AlignedGreen else onSurface
+                    )
+                }
+                Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                    Text(
+                        "Horizontal (X)",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    Spacer(Modifier.height(2.dp))
+                    Text(
+                        text = "${roll.roundToInt()}°",
+                        fontSize = 30.sp,
+                        fontWeight = FontWeight.Light,
+                        color = if (isLevel || (!isHorizonMode && isHorizAxisZero) || (isHorizonMode && isHorizontalEdge && isLevel)) AlignedGreen else onSurface
+                    )
+                }
             }
 
             trimWarning?.let { warn ->

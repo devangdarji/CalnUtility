@@ -19,6 +19,16 @@
     <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
 
     <queries>
+        <package android:name="com.google.android.apps.wellbeing" />
+        <package android.name="com.xiaomi.misettings" />
+        <package android.name="com.miui.greenguard" />
+        <package android.name="com.samsung.android.forest" />
+        <package android.name="com.coloros.digitalwellbeing" />
+        <package android.name="com.oplus.digitalwellbeing" />
+        <package android.name="com.vivo.familycare" />
+        <intent>
+            <action android:name="android.settings.DIGITAL_WELLBEING_SETTINGS" />
+        </intent>
         <intent>
             <action android:name="android.intent.action.VIEW" />
             <category android:name="android.intent.category.BROWSABLE" />

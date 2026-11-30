@@ -36,6 +36,12 @@ import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -43,6 +49,8 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import kotlinx.coroutines.delay
 import com.calnutility.app.core.data.CalcButtonShape
 import com.calnutility.app.core.data.UserSettings
 import com.calnutility.app.core.haptics.LocalHapticHelper
@@ -103,7 +111,7 @@ fun SettingsScreen(
                         },
                         shape = SegmentedButtonDefaults.itemShape(idx, ThemeMode.entries.size)
                     ) {
-                        Text(mode.name.lowercase().replaceFirstChar { it.uppercase() })
+                        Text(mode.label, maxLines = 1, softWrap = false)
                     }
                 }
             }
@@ -250,34 +258,55 @@ fun SettingsScreen(
                 }
             }
 
-            Card(
-                shape = RoundedCornerShape(20.dp),
-                colors = CardDefaults.cardColors(
-                    containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f)
-                ),
-                modifier = Modifier.fillMaxWidth()
-            ) {
-                Column(
-                    modifier = Modifier.padding(16.dp),
-                    verticalArrangement = Arrangement.spacedBy(6.dp)
-                ) {
-                    Text(
-                        "CalnUtility v1.2.0",
-                        style = MaterialTheme.typography.titleMedium,
-                        fontWeight = FontWeight.Bold
-                    )
-                    Text(
-                        "All-in-one Android utility suite: Calculator, Converter (Units, Number Base, Timezone, BMI), Date & Age, Compass & Level, Calendar n Events, Open Link With, Privacy & Apps, and Screen Time.",
-                        style = MaterialTheme.typography.bodyMedium
-                    )
-                    Text(
-                        "Inspired by open-source projects Unitto & MBCompass (GPL-3.0).",
-                        style = MaterialTheme.typography.labelMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                }
-            }
+            LightweightEmojiFooter()
         }
+    }
+}
+
+@Composable
+private fun LightweightEmojiFooter() {
+    val sets = remember {
+        listOf(
+            listOf("🧮", "🧭", "📅"),
+            listOf("🔒", "⏱️", "🔗"),
+            listOf("✨", "🛠️", "📱")
+        )
+    }
+    var setIdx by remember { mutableIntStateOf(0) }
+    var visibleCount by remember { mutableIntStateOf(0) }
+
+    LaunchedEffect(Unit) {
+        while (true) {
+            for (count in 1..3) {
+                visibleCount = count
+                delay(420)
+            }
+            delay(650)
+            visibleCount = 0
+            delay(300)
+            setIdx = (setIdx + 1) % sets.size
+        }
+    }
+
+    val currentText = sets[setIdx].take(visibleCount).joinToString("  ")
+
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(vertical = 12.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(6.dp)
+    ) {
+        Text(
+            text = currentText.ifEmpty { " " },
+            fontSize = 22.sp
+        )
+        Text(
+            text = "Built by Dev with ❤️",
+            style = MaterialTheme.typography.bodyMedium,
+            fontWeight = FontWeight.Medium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant
+        )
     }
 }
 

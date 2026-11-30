@@ -73,6 +73,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
 import com.calnutility.app.core.haptics.LocalHapticHelper
 import com.calnutility.app.core.ui.AppIconImage
@@ -91,39 +92,66 @@ private val piePalette = listOf(
 
 private fun openNativeDigitalWellbeing(context: Context) {
     val pm = context.packageManager
-    val candidates = listOf(
+
+    // 1. Standard Android Digital Wellbeing settings action
+    val settingsIntent = Intent("android.settings.DIGITAL_WELLBEING_SETTINGS")
+    if (settingsIntent.resolveActivity(pm) != null) {
+        runCatching {
+            context.startActivity(settingsIntent)
+            return
+        }
+    }
+
+    // 2. Explicit known Digital Wellbeing / OEM Screen Time components
+    val explicitTargets = listOf(
+        "com.google.android.apps.wellbeing" to "com.google.android.apps.wellbeing.settings.TopLevelSettingsActivity",
+        "com.google.android.apps.wellbeing" to "com.google.android.apps.wellbeing.home.ui.HomeActivity",
+        "com.xiaomi.misettings" to "com.xiaomi.misettings.usagestats.UsageStatsMainActivity",
+        "com.xiaomi.misettings" to "com.xiaomi.misettings.usagestats.home.ui.HomeActivity",
+        "com.samsung.android.forest" to "com.samsung.android.forest.home.HomeActivity"
+    )
+    for ((pkg, cls) in explicitTargets) {
+        val compIntent = Intent().setClassName(pkg, cls)
+        if (compIntent.resolveActivity(pm) != null) {
+            runCatching {
+                context.startActivity(compIntent)
+                return
+            }
+        }
+    }
+
+    // 3. Fallback: launch any wellbeing / greenguard package directly via launcher or exported activity
+    val candidatePkgs = listOf(
         "com.google.android.apps.wellbeing",
-        "com.samsung.android.forest",
+        "com.xiaomi.misettings",
         "com.miui.greenguard",
+        "com.samsung.android.forest",
         "com.coloros.digitalwellbeing",
         "com.oplus.digitalwellbeing",
         "com.vivo.familycare"
     )
-    for (pkg in candidates) {
-        val intent = pm.getLaunchIntentForPackage(pkg)
-        if (intent != null) {
-            context.startActivity(intent)
-            return
+    for (pkg in candidatePkgs) {
+        pm.getLaunchIntentForPackage(pkg)?.let {
+            runCatching {
+                context.startActivity(it)
+                return
+            }
+        }
+        runCatching {
+            val pkgInfo = pm.getPackageInfo(pkg, PackageManager.GET_ACTIVITIES)
+            val exportedAct = pkgInfo.activities?.firstOrNull {
+                it.exported && (it.name.contains("Wellbeing", true) || it.name.contains("UsageStats", true) || it.name.contains("Home", true))
+            }
+            if (exportedAct != null) {
+                context.startActivity(Intent().setClassName(pkg, exportedAct.name))
+                return
+            }
         }
     }
-    // Search installed packages matching wellbeing / screentime
-    val matchedPkg = runCatching {
-        pm.getInstalledApplications(0).firstOrNull { app ->
-            val p = app.packageName.lowercase()
-            p.contains("wellbeing") || p.contains("greenguard") || p.contains("screentime")
-        }?.packageName
-    }.getOrNull()
-    val matchedIntent = matchedPkg?.let { pm.getLaunchIntentForPackage(it) }
-    if (matchedIntent != null) {
-        context.startActivity(matchedIntent)
-        return
-    }
-    runCatching {
-        context.startActivity(Intent("android.settings.DIGITAL_WELLBEING_SETTINGS"))
-    }.onFailure {
-        Toast.makeText(context, "Opening Usage Access settings…", Toast.LENGTH_SHORT).show()
-        context.startActivity(Intent(Settings.ACTION_USAGE_ACCESS_SETTINGS))
-    }
+
+    // 4. Open System Settings (never confusingly open Usage Access permission list)
+    Toast.makeText(context, "Digital Wellbeing app not exposed directly; opening Settings", Toast.LENGTH_SHORT).show()
+    runCatching { context.startActivity(Intent(Settings.ACTION_SETTINGS)) }
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -665,11 +693,18 @@ private fun WeeklyUsageChart(bars: List<DailyUsageBar>) {
                         modifier = Modifier.weight(1f),
                         horizontalAlignment = Alignment.CenterHorizontally
                     ) {
-                        Text(bar.dayLabel, style = MaterialTheme.typography.labelMedium)
                         Text(
-                            ScreenTimeRepository.formatDuration(bar.totalMillis),
-                            style = MaterialTheme.typography.labelMedium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                            text = bar.dayLabel,
+                            style = MaterialTheme.typography.labelSmall,
+                            maxLines = 1,
+                            softWrap = false
+                        )
+                        Text(
+                            text = ScreenTimeRepository.formatDurationCompact(bar.totalMillis),
+                            fontSize = 10.sp,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                            softWrap = false
                         )
                     }
                 }

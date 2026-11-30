@@ -12,8 +12,11 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 
-enum class ThemeMode {
-    SYSTEM, LIGHT, DARK
+enum class ThemeMode(val label: String) {
+    SYSTEM("System"),
+    LIGHT("Light"),
+    DARK("Dark"),
+    AMOLED("AMOLED")
 }
 
 enum class AccentPalette(val label: String, val swatch: Color) {
@@ -174,19 +177,34 @@ fun CalnUtilityTheme(
     dynamicColor: Boolean = true,
     content: @Composable () -> Unit
 ) {
+    val isAmoled = themeMode == ThemeMode.AMOLED
     val darkTheme = when (themeMode) {
         ThemeMode.SYSTEM -> isSystemInDarkTheme()
         ThemeMode.LIGHT -> false
-        ThemeMode.DARK -> true
+        ThemeMode.DARK, ThemeMode.AMOLED -> true
     }
 
-    val colorScheme = when {
+    val baseScheme = when {
         dynamicColor && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S -> {
             val context = LocalContext.current
             if (darkTheme) dynamicDarkColorScheme(context) else dynamicLightColorScheme(context)
         }
         darkTheme -> buildDarkScheme(accentPalette)
         else -> buildLightScheme(accentPalette)
+    }
+
+    val colorScheme = if (isAmoled) {
+        baseScheme.copy(
+            background = Color.Black,
+            surface = Color.Black,
+            surfaceContainerLowest = Color.Black,
+            surfaceContainerLow = Color(0xFF080808),
+            surfaceContainer = Color(0xFF0F0F0F),
+            surfaceContainerHigh = Color(0xFF161616),
+            surfaceContainerHighest = Color(0xFF1F1F1F)
+        )
+    } else {
+        baseScheme
     }
 
     MaterialTheme(

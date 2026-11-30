@@ -1,6 +1,7 @@
 package com.calnutility.app.features.calculator
 
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.core.animateIntAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.expandVertically
@@ -223,15 +224,15 @@ fun CalculatorScreen(
                 .fillMaxSize()
                 .padding(innerPadding)
         ) {
-            // Fixed-proportion upper area (0.34f): Scientific drawer expands from header without shrinking keypad!
+            // Snug Display + Upper Scientific Tray (zero dead gap above or below numbers!)
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .weight(0.34f)
                     .clip(RoundedCornerShape(bottomStart = 28.dp, bottomEnd = 28.dp))
                     .background(displayBg)
-                    .padding(horizontal = 16.dp, vertical = 6.dp),
-                verticalArrangement = Arrangement.SpaceBetween
+                    .animateContentSize()
+                    .padding(horizontal = 18.dp, vertical = 10.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp)
             ) {
                 // Upper Scientific Drawer (slides down from TopAppBar)
                 AnimatedVisibility(
@@ -305,31 +306,30 @@ fun CalculatorScreen(
                     }
                 }
 
-                // Expression & Result fill the display cleanly with no wasted top gap
+                // Tight Expression & Live Result (no dead top/bottom space)
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .weight(1f)
-                        .padding(horizontal = 4.dp),
-                    verticalArrangement = Arrangement.Center,
+                        .padding(horizontal = 2.dp),
+                    verticalArrangement = Arrangement.spacedBy(4.dp),
                     horizontalAlignment = Alignment.End
                 ) {
                     InterceptPlatformTextInput(
                         interceptor = { _, _ -> awaitCancellation() }
                     ) {
                         val exprFontSize = when {
-                            showScientific && expression.length > 14 -> 24.sp
-                            showScientific -> 32.sp
-                            expression.length > 16 -> 32.sp
-                            expression.length > 11 -> 40.sp
-                            else -> 50.sp
+                            showScientific && expression.length > 14 -> 26.sp
+                            showScientific -> 36.sp
+                            expression.length > 16 -> 34.sp
+                            expression.length > 11 -> 44.sp
+                            else -> 54.sp
                         }
                         BasicTextField(
                             state = textState,
                             lineLimits = TextFieldLineLimits.SingleLine,
                             textStyle = MaterialTheme.typography.displayLarge.copy(
                                 fontSize = exprFontSize,
-                                lineHeight = exprFontSize * 1.15f,
+                                lineHeight = exprFontSize * 1.1f,
                                 color = MaterialTheme.colorScheme.onSurface,
                                 textAlign = TextAlign.End
                             ),
@@ -347,6 +347,7 @@ fun CalculatorScreen(
                                             text = "0",
                                             style = MaterialTheme.typography.displayLarge.copy(
                                                 fontSize = exprFontSize,
+                                                lineHeight = exprFontSize * 1.1f,
                                                 color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.35f)
                                             )
                                         )
@@ -357,10 +358,8 @@ fun CalculatorScreen(
                         )
                     }
 
-                    Spacer(Modifier.height(4.dp))
-
                     Text(
-                        text = errorText ?: livePreview,
+                        text = (errorText ?: livePreview).ifEmpty { " " },
                         style = if (showScientific) MaterialTheme.typography.titleLarge else MaterialTheme.typography.headlineMedium,
                         color = if (errorText != null) MaterialTheme.colorScheme.error
                         else MaterialTheme.colorScheme.primary,
@@ -370,11 +369,11 @@ fun CalculatorScreen(
                 }
             }
 
-            // Fixed 66% Keypad Area — size NEVER changes when Scientific drawer opens!
+            // Keypad expands cleanly to fill all remaining screen height!
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .weight(0.66f)
+                    .weight(1f)
                     .padding(horizontal = 10.dp, vertical = 10.dp),
                 verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {

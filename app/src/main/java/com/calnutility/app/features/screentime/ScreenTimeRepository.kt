@@ -3,8 +3,9 @@ package com.calnutility.app.features.screentime
 import android.app.usage.UsageEvents
 import android.app.usage.UsageStatsManager
 import android.content.Context
+import android.content.Intent
+import android.content.pm.PackageManager
 import android.graphics.drawable.Drawable
-import android.os.PowerManager
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.Serializable
@@ -51,7 +52,6 @@ object ScreenTimeRepository {
 
     private val json = Json { ignoreUnknownKeys = true }
     private const val LIMITS_FILE = "app_time_limits.json"
-    private val ignoredPackages = setOf("android", "com.android.systemui")
 
     fun loadAppLimits(context: Context): List<AppTimeLimit> {
         val f = File(context.filesDir, LIMITS_FILE)
@@ -65,19 +65,35 @@ object ScreenTimeRepository {
         }
     }
 
+    private fun getLaunchablePackagesExcludingHome(pm: PackageManager): Set<String> {
+        val launcherIntent = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER)
+        val launchables = pm.queryIntentActivities(launcherIntent, 0)
+            .mapNotNull { it.activityInfo?.packageName }
+            .toMutableSet()
+
+        val homeIntent = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_HOME)
+        val homePkgs = pm.queryIntentActivities(homeIntent, 0)
+            .mapNotNull { it.activityInfo?.packageName }
+            .toSet()
+
+        launchables.removeAll(homePkgs)
+        launchables.remove("com.android.systemui")
+        launchables.remove("android")
+        return launchables
+    }
+
     suspend fun loadSummary(context: Context): ScreenTimeSummary = withContext(Dispatchers.IO) {
         val usm = context.getSystemService(Context.USAGE_STATS_SERVICE) as? UsageStatsManager
             ?: return@withContext ScreenTimeSummary(0L, 0, 0, emptyList(), emptyList())
         val pm = context.packageManager
-        val powerManager = context.getSystemService(Context.POWER_SERVICE) as? PowerManager
-        val isScreenOnNow = powerManager?.isInteractive ?: true
+        val launchablePkgs = getLaunchablePackagesExcludingHome(pm)
 
         val zone = ZoneId.systemDefault()
         val today = LocalDate.now(zone)
         val now = System.currentTimeMillis()
         val todayStart = today.atStartOfDay(zone).toInstant().toEpochMilli()
 
-        val todayData = querySingleForegroundDay(usm, todayStart, now, isToday = true, isScreenOnNow = isScreenOnNow)
+        val todayData = querySingleForegroundDay(usm, todayStart, now, launchablePkgs)
         val todayTotal = todayData.appStats.values.sumOf { it.totalMillis }
         val todayOpens = todayData.appStats.values.sumOf { it.launches }
 
@@ -103,7 +119,7 @@ object ScreenTimeRepository {
             val start = d.atStartOfDay(zone).toInstant().toEpochMilli()
             val end = if (daysAgo == 0) now else d.plusDays(1).atStartOfDay(zone).toInstant().toEpochMilli()
             val dayResult = if (daysAgo == 0) todayData
-            else querySingleForegroundDay(usm, start, end, isToday = false, isScreenOnNow = false)
+            else querySingleForegroundDay(usm, start, end, launchablePkgs)
             DailyUsageBar(
                 date = d,
                 dayLabel = d.dayOfWeek.getDisplayName(TextStyle.SHORT, Locale.getDefault()),
@@ -132,16 +148,18 @@ object ScreenTimeRepository {
     )
 
     /**
-     * Tracks a SINGLE active foreground app at a time and closes sessions immediately when the screen
-     * turns off or keyguard locks — preventing overlapping/multi-activity double-counting (e.g. 34h bug).
+     * Accurately computes screen time using UsageEvents for launchable user-facing apps:
+     * - Tracks ONE foreground app at a time (no multi-activity double counting).
+     * - Closes sessions immediately on SCREEN_NON_INTERACTIVE / KEYGUARD_SHOWN / launcher switch.
+     * - Strictly bounds timestamps inside [startMillis, endMillis] and caps missed-pause gaps.
+     * - Never adds phantom open-ended tail time for apps that missed their PAUSED event.
      */
     @Suppress("DEPRECATION")
     private fun querySingleForegroundDay(
         usm: UsageStatsManager,
         startMillis: Long,
         endMillis: Long,
-        isToday: Boolean,
-        isScreenOnNow: Boolean
+        launchablePkgs: Set<String>
     ): DayQueryResult {
         val result = mutableMapOf<String, UsageAcc>()
         val events = runCatching { usm.queryEvents(startMillis, endMillis) }.getOrNull()
@@ -151,11 +169,12 @@ object ScreenTimeRepository {
         var currentPkg: String? = null
         var currentStart = 0L
         var unlocks = 0
+        val maxSingleSegmentMs = TimeUnit.HOURS.toMillis(3)
 
         fun closeCurrent(atMillis: Long) {
             val pkg = currentPkg ?: return
-            if (atMillis > currentStart && pkg !in ignoredPackages) {
-                val delta = (atMillis - currentStart).coerceAtMost(TimeUnit.HOURS.toMillis(6))
+            if (atMillis > currentStart && pkg in launchablePkgs) {
+                val delta = (atMillis - currentStart).coerceIn(0L, maxSingleSegmentMs)
                 val acc = result.getOrPut(pkg) { UsageAcc() }
                 acc.totalMillis += delta
                 if (atMillis > acc.lastUsed) acc.lastUsed = atMillis
@@ -166,12 +185,14 @@ object ScreenTimeRepository {
 
         while (events.hasNextEvent()) {
             events.getNextEvent(event)
-            val pkg = event.packageName
             val ts = event.timeStamp
+            if (ts < startMillis || ts > endMillis) continue
+            val pkg = event.packageName
 
             when (event.eventType) {
                 UsageEvents.Event.SCREEN_NON_INTERACTIVE,
-                UsageEvents.Event.KEYGUARD_SHOWN -> {
+                UsageEvents.Event.KEYGUARD_SHOWN,
+                26 -> { // DEVICE_SHUTDOWN
                     closeCurrent(ts)
                 }
                 UsageEvents.Event.KEYGUARD_HIDDEN -> {
@@ -179,7 +200,7 @@ object ScreenTimeRepository {
                 }
                 UsageEvents.Event.ACTIVITY_RESUMED,
                 UsageEvents.Event.MOVE_TO_FOREGROUND -> {
-                    if (pkg != null && pkg !in ignoredPackages) {
+                    if (pkg != null && pkg in launchablePkgs) {
                         if (currentPkg != pkg) {
                             closeCurrent(ts)
                             currentPkg = pkg
@@ -189,20 +210,18 @@ object ScreenTimeRepository {
                             if (ts > acc.lastUsed) acc.lastUsed = ts
                         }
                     } else {
+                        // User switched to Home Launcher / SystemUI / Lockscreen -> close previous app!
                         closeCurrent(ts)
                     }
                 }
                 UsageEvents.Event.ACTIVITY_PAUSED,
-                UsageEvents.Event.MOVE_TO_BACKGROUND -> {
+                UsageEvents.Event.MOVE_TO_BACKGROUND,
+                23 -> { // ACTIVITY_STOPPED
                     if (pkg != null && pkg == currentPkg) {
                         closeCurrent(ts)
                     }
                 }
             }
-        }
-
-        if (isToday && isScreenOnNow && currentPkg != null) {
-            closeCurrent(endMillis)
         }
 
         return DayQueryResult(result, unlocks)
@@ -216,6 +235,16 @@ object ScreenTimeRepository {
             h > 0 -> "${h}h ${m}m"
             m > 0 -> "${m}m"
             else -> "<1m"
+        }
+    }
+
+    /** Compact single-line format for 7-day bar chart labels (e.g. "2.4h" or "45m"). */
+    fun formatDurationCompact(millis: Long): String {
+        val totalMin = TimeUnit.MILLISECONDS.toMinutes(millis)
+        return when {
+            totalMin >= 60 -> String.format(Locale.US, "%.1fh", totalMin / 60.0)
+            totalMin > 0 -> "${totalMin}m"
+            else -> "0m"
         }
     }
 

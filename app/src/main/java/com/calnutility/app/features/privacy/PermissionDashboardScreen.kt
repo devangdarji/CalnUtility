@@ -52,6 +52,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.PrimaryTabRow
+import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Tab
@@ -76,6 +77,12 @@ import androidx.compose.ui.unit.dp
 import com.calnutility.app.core.haptics.LocalHapticHelper
 import com.calnutility.app.core.ui.AppIconImage
 
+private enum class AppScopeFilter(val label: String) {
+    USER("User Apps"),
+    SYSTEM("System Apps"),
+    ALL("All Apps")
+}
+
 private enum class PrivacySort(val label: String) {
     RISK("Highest Risk"),
     NAME("Name (A–Z)"),
@@ -84,12 +91,12 @@ private enum class PrivacySort(val label: String) {
 }
 
 private data class MultiFilterState(
-    val includeSystemApps: Boolean = false,
+    val scope: AppScopeFilter = AppScopeFilter.USER,
     val highRiskOnly: Boolean = false,
     val requiredCategories: Set<PermissionCategory> = emptySet()
 ) {
     val activeCount: Int
-        get() = (if (includeSystemApps) 1 else 0) +
+        get() = (if (scope != AppScopeFilter.USER) 1 else 0) +
             (if (highRiskOnly) 1 else 0) +
             requiredCategories.size
 }
@@ -157,7 +164,11 @@ fun PermissionDashboardScreen(onOpenDrawer: () -> Unit) {
 
     val filteredApps = remember(apps, search, filterState, sortBy) {
         val base = apps.filter { app ->
-            val sysOk = filterState.includeSystemApps || !app.isSystemApp
+            val sysOk = when (filterState.scope) {
+                AppScopeFilter.USER -> !app.isSystemApp
+                AppScopeFilter.SYSTEM -> app.isSystemApp
+                AppScopeFilter.ALL -> true
+            }
             val riskOk = !filterState.highRiskOnly || app.riskScore >= 8
             val catOk = filterState.requiredCategories.isEmpty() ||
                 filterState.requiredCategories.all { it in app.categoriesGranted }
@@ -177,8 +188,12 @@ fun PermissionDashboardScreen(onOpenDrawer: () -> Unit) {
         }
     }
 
-    val permissionGroups = remember(apps, search, filterState.includeSystemApps) {
-        val scopeApps = if (filterState.includeSystemApps) apps else apps.filter { !it.isSystemApp }
+    val permissionGroups = remember(apps, search, filterState.scope) {
+        val scopeApps = when (filterState.scope) {
+            AppScopeFilter.USER -> apps.filter { !it.isSystemApp }
+            AppScopeFilter.SYSTEM -> apps.filter { it.isSystemApp }
+            AppScopeFilter.ALL -> apps
+        }
         val grouped = PermissionDashboardRepository.groupByPermission(scopeApps)
         if (search.isBlank()) grouped
         else grouped.filter {
@@ -358,31 +373,34 @@ fun PermissionDashboardScreen(onOpenDrawer: () -> Unit) {
                         }) {
                             Icon(Icons.Default.FilterList, contentDescription = null, modifier = Modifier.size(18.dp))
                             Spacer(Modifier.width(6.dp))
-                            Text(
-                                if (filterState.activeCount == 0) "Filters (User Apps)"
-                                else "Filters (${filterState.activeCount} active)"
-                            )
+                            val permSuffix = if (filterState.requiredCategories.isNotEmpty() || filterState.highRiskOnly) {
+                                " + ${filterState.requiredCategories.size + if (filterState.highRiskOnly) 1 else 0}"
+                            } else ""
+                            Text("Filter: ${filterState.scope.label}$permSuffix")
                         }
                         DropdownMenu(
                             expanded = showFilterDropdown,
                             onDismissRequest = { showFilterDropdown = false }
                         ) {
-                            DropdownMenuItem(
-                                text = {
-                                    Row(verticalAlignment = Alignment.CenterVertically) {
-                                        Checkbox(
-                                            checked = filterState.includeSystemApps,
-                                            onCheckedChange = null
-                                        )
-                                        Spacer(Modifier.width(8.dp))
-                                        Text("Include System Apps")
+                            AppScopeFilter.entries.forEach { scopeOption ->
+                                DropdownMenuItem(
+                                    text = {
+                                        Row(verticalAlignment = Alignment.CenterVertically) {
+                                            RadioButton(
+                                                selected = filterState.scope == scopeOption,
+                                                onClick = null
+                                            )
+                                            Spacer(Modifier.width(8.dp))
+                                            Text(scopeOption.label)
+                                        }
+                                    },
+                                    onClick = {
+                                        haptics.tap()
+                                        filterState = filterState.copy(scope = scopeOption)
                                     }
-                                },
-                                onClick = {
-                                    haptics.tap()
-                                    filterState = filterState.copy(includeSystemApps = !filterState.includeSystemApps)
-                                }
-                            )
+                                )
+                            }
+                            HorizontalDivider()
                             DropdownMenuItem(
                                 text = {
                                     Row(verticalAlignment = Alignment.CenterVertically) {

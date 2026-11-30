@@ -121,6 +121,7 @@ fun FestivalCalendarScreen(
     var showSearchBar by remember { mutableStateOf(false) }
     var searchQuery by remember { mutableStateOf("") }
     var showFestivalsSheet by remember { mutableStateOf(false) }
+    var showMonthRememberSheet by remember { mutableStateOf(false) }
     var showAllRememberSheet by remember { mutableStateOf(false) }
     var showCreateDialog by remember { mutableStateOf(false) }
     var editingItem by remember { mutableStateOf<RememberItem?>(null) }
@@ -163,6 +164,10 @@ fun FestivalCalendarScreen(
     val festivalsByDate = remember(allFestivals) { allFestivals.groupBy { it.date } }
     val monthFestivals = remember(allFestivals, currentMonth) {
         allFestivals.filter { YearMonth.from(it.date) == currentMonth }
+    }
+    val monthRemembers = remember(rememberItems, currentMonth) {
+        val daysInMonth = (1..currentMonth.lengthOfMonth()).map { currentMonth.atDay(it) }
+        rememberItems.filter { item -> daysInMonth.any { d -> item.occursOn(d) } }
     }
 
     val selectedDayFestivals = remember(allFestivals, selectedDate) {
@@ -332,13 +337,13 @@ fun FestivalCalendarScreen(
                     OutlinedButton(
                         onClick = {
                             haptics.tap()
-                            showAllRememberSheet = true
+                            showMonthRememberSheet = true
                         },
                         modifier = Modifier.weight(1f)
                     ) {
                         Icon(Icons.Default.BookmarkAdded, contentDescription = null, modifier = Modifier.size(18.dp))
                         Spacer(Modifier.width(6.dp))
-                        Text("Remember (${rememberItems.size})", maxLines = 1)
+                        Text("Remember (${monthRemembers.size})", maxLines = 1)
                     }
                 }
 
@@ -444,6 +449,54 @@ fun FestivalCalendarScreen(
         }
     }
 
+    // Month-scoped Remember Sheet (shows only reminders active in currentMonth)
+    if (showMonthRememberSheet) {
+        ModalBottomSheet(onDismissRequest = { showMonthRememberSheet = false }) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 20.dp, vertical = 8.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Text(
+                    "${currentMonth.month.getDisplayName(TextStyle.FULL, Locale.getDefault())} ${currentMonth.year} Remember",
+                    style = MaterialTheme.typography.titleLarge,
+                    fontWeight = FontWeight.Bold
+                )
+                if (monthRemembers.isEmpty()) {
+                    Text(
+                        "No Remember items for this month.",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.padding(vertical = 24.dp)
+                    )
+                } else {
+                    val sorted = monthRemembers.sortedWith(
+                        compareByDescending<RememberItem> { it.pinned }.thenBy { it.dateIso }
+                    )
+                    LazyColumn(
+                        modifier = Modifier.height(340.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        items(sorted, key = { it.id }) { item ->
+                            RememberItemCard(
+                                item = item,
+                                onClick = {
+                                    showMonthRememberSheet = false
+                                    editingItem = item
+                                    showCreateDialog = true
+                                },
+                                onDelete = { deleteItem(item) }
+                            )
+                        }
+                    }
+                }
+                Spacer(Modifier.height(12.dp))
+            }
+        }
+    }
+
+    // All Remember Items Sheet (from top-bar icon)
     if (showAllRememberSheet) {
         ModalBottomSheet(onDismissRequest = { showAllRememberSheet = false }) {
             Column(

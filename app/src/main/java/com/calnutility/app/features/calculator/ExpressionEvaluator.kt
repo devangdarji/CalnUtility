@@ -2,6 +2,7 @@ package com.calnutility.app.features.calculator
 
 import java.math.BigDecimal
 import java.math.MathContext
+import java.math.RoundingMode
 import java.text.DecimalFormat
 import java.text.DecimalFormatSymbols
 import java.util.Locale
@@ -44,6 +45,22 @@ object ExpressionEvaluator {
                 .round(MathContext(12))
                 .stripTrailingZeros()
             bd.toPlainString()
+        }
+    }
+
+    /** Formats converter outputs with at most 5 decimal digits after '.'. */
+    fun formatConverterResult(value: Double): String {
+        if (value == 0.0 || value.isNaN() || value.isInfinite()) return "0"
+        val absVal = abs(value)
+        return if (absVal >= 1e12 || (absVal > 0 && absVal < 1e-5)) {
+            val sci = DecimalFormat("0.#####E0", DecimalFormatSymbols(Locale.US))
+            sci.format(value)
+        } else {
+            val df = DecimalFormat("#,##0.#####", DecimalFormatSymbols(Locale.US)).apply {
+                roundingMode = RoundingMode.HALF_UP
+                isGroupingUsed = false
+            }
+            df.format(value)
         }
     }
 
