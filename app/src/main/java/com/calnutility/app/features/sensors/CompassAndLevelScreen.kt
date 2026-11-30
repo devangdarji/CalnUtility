@@ -22,7 +22,6 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.VolumeOff
 import androidx.compose.material.icons.automirrored.filled.VolumeUp
@@ -34,8 +33,6 @@ import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.AssistChip
 import androidx.compose.material3.AssistChipDefaults
 import androidx.compose.material3.Button
-import androidx.compose.material3.Card
-import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -43,9 +40,6 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.PrimaryTabRow
 import androidx.compose.material3.Scaffold
-import androidx.compose.material3.SegmentedButton
-import androidx.compose.material3.SegmentedButtonDefaults
-import androidx.compose.material3.SingleChoiceSegmentedButtonRow
 import androidx.compose.material3.Tab
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -60,17 +54,22 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ColorFilter
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.drawscope.clipPath
+import androidx.compose.ui.graphics.drawscope.rotate
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import com.calnutility.app.R
 import com.calnutility.app.core.haptics.LocalHapticHelper
 import kotlinx.coroutines.Dispatchers
@@ -78,32 +77,25 @@ import kotlinx.coroutines.withContext
 import java.util.Locale
 import kotlin.math.PI
 import kotlin.math.abs
-import kotlin.math.min
 import kotlin.math.roundToInt
 import kotlin.math.sin
 import kotlin.math.sqrt
 
-private enum class LevelMode(val label: String) {
-    SURFACE("Surface"),
-    HORIZONTAL("Horizontal"),
-    VERTICAL("Vertical")
-}
-
-private val AlignedGreen = Color(0xFF2E7D32)
+private val AlignedGreen = Color(0xFF2ED17A)
 
 /**
- * Generates a short, crisp mechanical tick click using AudioTrack (closer to physical compass click than a harsh beep).
+ * Generates a crisp, subtle quartz-style mechanical tick sound using AudioTrack.
  */
 @Composable
 private fun rememberMechanicalTickPlayer(): () -> Unit {
     val pcmSamples = remember {
         val sampleRate = 44100
-        val count = (sampleRate * 0.016).toInt() // 16ms click
+        val count = (sampleRate * 0.010).toInt() // 10ms crisp tick
         ShortArray(count) { i ->
             val t = i.toDouble() / sampleRate
-            val env = kotlin.math.exp(-t * 280.0)
-            val wave = sin(2.0 * PI * 1400.0 * t) + 0.5 * sin(2.0 * PI * 2800.0 * t)
-            (wave * env * 14000.0).toInt().coerceIn(Short.MIN_VALUE.toInt(), Short.MAX_VALUE.toInt()).toShort()
+            val env = kotlin.math.exp(-t * 480.0)
+            val wave = sin(2.0 * PI * 2100.0 * t) + 0.4 * sin(2.0 * PI * 4200.0 * t)
+            (wave * env * 13000.0).toInt().coerceIn(Short.MIN_VALUE.toInt(), Short.MAX_VALUE.toInt()).toShort()
         }
     }
 
@@ -131,7 +123,7 @@ private fun rememberMechanicalTickPlayer(): () -> Unit {
                         .build()
                     track.write(pcmSamples, 0, pcmSamples.size)
                     track.play()
-                    Thread.sleep(30)
+                    Thread.sleep(24)
                     track.stop()
                     track.release()
                 }
@@ -159,7 +151,7 @@ fun CompassAndLevelScreen(
             TopAppBar(
                 title = {
                     Text(
-                        if (selectedTab == 0) "Compass" else "Bubble Level",
+                        if (selectedTab == 0) "Compass" else "Level",
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )
@@ -212,13 +204,15 @@ fun CompassAndLevelScreen(
                         haptics.tap()
                         selectedTab = 1
                     },
-                    text = { Text("Leveler") }
+                    text = { Text("Level") }
                 )
             }
 
             if (!orientation.hasRotationSensor && selectedTab == 0) {
                 Box(
-                    modifier = Modifier.fillMaxSize().padding(24.dp),
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .padding(24.dp),
                     contentAlignment = Alignment.Center
                 ) {
                     Text(
@@ -255,8 +249,8 @@ fun CompassAndLevelScreen(
             title = { Text("Sensor Status: $accText") },
             text = {
                 Text(
-                    "• For Compass: Wave your phone in a figure-8 motion away from magnets, metal desks, or magnetic phone cases to calibrate.\n\n" +
-                        "• For Leveler: Uses your phone's gravity sensor directly so magnets cannot trick it. Fine-Zero only works when the phone is already nearly flat (±5°)."
+                    "• Compass: Wave your phone in a figure-8 motion away from magnets, metal desks, or magnetic cases to calibrate.\n\n" +
+                        "• Level: Automatically switches between Surface (flat) and Horizon (upright) modes using the gravity sensor directly so magnets cannot trick it. Calibrate 0° only engages when the phone is placed flat (within ±2°)."
                 )
             },
             confirmButton = {
@@ -274,10 +268,9 @@ private fun CompassTab(
 ) {
     val haptics = LocalHapticHelper.current
     val targetDeg = orientation.azimuthDegrees
-    val aligned = alignedCardinal(targetDeg, toleranceDeg = 1.5f)
+    val aligned = alignedCardinal(targetDeg)
     val isAligned = aligned != null
 
-    // Shortest-path continuous rotation (borrowed from MBCompass)
     var prevTarget by remember { mutableFloatStateOf(targetDeg) }
     var continuousDeg by remember { mutableFloatStateOf(targetDeg) }
     LaunchedEffect(targetDeg) {
@@ -328,14 +321,12 @@ private fun CompassTab(
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.SpaceEvenly
     ) {
-        // Fixed lubber line + MBCompass Rose dial
         Box(
             modifier = Modifier
                 .fillMaxWidth(0.9f)
                 .aspectRatio(1f),
             contentAlignment = Alignment.Center
         ) {
-            // Fixed top alignment indicator line
             Canvas(modifier = Modifier.fillMaxSize()) {
                 val center = Offset(size.width / 2f, size.height / 2f)
                 val radius = size.minDimension / 2f
@@ -406,6 +397,12 @@ private fun CompassTab(
     }
 }
 
+/**
+ * Dual-mode MIUI/HyperOS-inspired Spirit Leveler:
+ * - Automatically shows Surface (flat eclipse bubble + '+' crosshair) when held near horizontal (< 35° total tilt).
+ * - Automatically shows Horizon (liquid semicircle + dashed equator + centered degree) when tilted upright.
+ * - Turns green + haptic + crisp mechanical tick on 0° alignment.
+ */
 @Composable
 private fun LevelerTab(
     orientation: OrientationState,
@@ -413,7 +410,6 @@ private fun LevelerTab(
     playTick: () -> Unit
 ) {
     val haptics = LocalHapticHelper.current
-    var mode by remember { mutableStateOf(LevelMode.SURFACE) }
     var pitchTrim by remember { mutableFloatStateOf(0f) }
     var rollTrim by remember { mutableFloatStateOf(0f) }
     var trimWarning by remember { mutableStateOf<String?>(null) }
@@ -424,10 +420,30 @@ private fun LevelerTab(
     val pitch = (truePitch - pitchTrim).coerceIn(-90f, 90f)
     val verticalTilt = orientation.verticalTiltDeg
 
-    val isLevel = when (mode) {
-        LevelMode.SURFACE -> abs(pitch) < 0.6f && abs(roll) < 0.6f
-        LevelMode.HORIZONTAL -> abs(roll) < 0.6f
-        LevelMode.VERTICAL -> abs(verticalTilt) < 0.6f || abs(abs(verticalTilt) - 180f) < 0.6f
+    // Auto-detect Flat Surface vs Upright Horizon mode (with hysteresis around 38°..45°)
+    var isHorizonMode by remember { mutableStateOf(false) }
+    val tiltMagnitude = sqrt(trueRoll * trueRoll + truePitch * truePitch)
+    LaunchedEffect(tiltMagnitude) {
+        if (!isHorizonMode && tiltMagnitude > 45f) isHorizonMode = true
+        else if (isHorizonMode && tiltMagnitude < 35f) isHorizonMode = false
+    }
+
+    val horizonDeg = remember(verticalTilt) {
+        // Nearest angle to 0°, ±90°, or ±180°
+        val norm = ((verticalTilt % 360f) + 360f) % 360f
+        when {
+            norm <= 45f -> norm
+            norm <= 135f -> norm - 90f
+            norm <= 225f -> norm - 180f
+            norm <= 315f -> norm - 270f
+            else -> norm - 360f
+        }
+    }
+
+    val isLevel = if (isHorizonMode) {
+        horizonDeg.roundToInt() == 0
+    } else {
+        pitch.roundToInt() == 0 && roll.roundToInt() == 0
     }
 
     var wasLevel by remember { mutableStateOf(false) }
@@ -439,263 +455,202 @@ private fun LevelerTab(
         wasLevel = isLevel
     }
 
-    val primary = MaterialTheme.colorScheme.primary
-    val activeColor by animateColorAsState(
-        targetValue = if (isLevel) AlignedGreen else primary,
-        label = "levelColor"
-    )
-    val surfaceVariant = MaterialTheme.colorScheme.surfaceVariant
     val onSurface = MaterialTheme.colorScheme.onSurface
+    val fillColor by animateColorAsState(
+        targetValue = if (isLevel) AlignedGreen else onSurface,
+        label = "levelFillColor"
+    )
 
     Column(
         modifier = Modifier
             .fillMaxSize()
-            .padding(20.dp),
+            .padding(horizontal = 24.dp, vertical = 20.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.SpaceBetween
     ) {
-        SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
-            LevelMode.entries.forEachIndexed { index, item ->
-                SegmentedButton(
-                    selected = mode == item,
-                    onClick = {
-                        haptics.tap()
-                        mode = item
-                    },
-                    shape = SegmentedButtonDefaults.itemShape(index, LevelMode.entries.size)
-                ) {
-                    Text(item.label)
-                }
-            }
-        }
+        Spacer(Modifier.height(4.dp))
 
-        Card(
-            shape = RoundedCornerShape(24.dp),
-            colors = CardDefaults.cardColors(
-                containerColor = activeColor.copy(alpha = 0.14f)
-            )
+        // Main Circular Level Dial
+        Box(
+            modifier = Modifier
+                .fillMaxWidth(0.84f)
+                .aspectRatio(1f),
+            contentAlignment = Alignment.Center
         ) {
-            Column(
-                modifier = Modifier.padding(horizontal = 24.dp, vertical = 14.dp),
-                horizontalAlignment = Alignment.CenterHorizontally
-            ) {
-                Row(
-                    horizontalArrangement = Arrangement.spacedBy(24.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    if (mode == LevelMode.VERTICAL) {
-                        Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                            Text("Plumb Tilt", style = MaterialTheme.typography.labelMedium)
-                            Text(
-                                String.format(Locale.US, "%.1f°", verticalTilt),
-                                style = MaterialTheme.typography.headlineMedium,
-                                fontWeight = FontWeight.Bold,
-                                color = activeColor
-                            )
-                        }
-                    } else {
-                        Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                            Text("X (Roll)", style = MaterialTheme.typography.labelMedium)
-                            Text(
-                                String.format(Locale.US, "%.1f°", roll),
-                                style = MaterialTheme.typography.headlineMedium,
-                                fontWeight = FontWeight.Bold,
-                                color = activeColor
-                            )
-                        }
-                        if (mode == LevelMode.SURFACE) {
-                            Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                                Text("Y (Pitch)", style = MaterialTheme.typography.labelMedium)
-                                Text(
-                                    String.format(Locale.US, "%.1f°", pitch),
-                                    style = MaterialTheme.typography.headlineMedium,
-                                    fontWeight = FontWeight.Bold,
-                                    color = activeColor
-                                )
-                            }
-                        }
-                    }
-                    if (isLevel) {
-                        Text(
-                            "LEVEL",
-                            style = MaterialTheme.typography.titleMedium,
-                            fontWeight = FontWeight.Bold,
-                            color = AlignedGreen
-                        )
-                    }
-                }
-                if (rollTrim != 0f || pitchTrim != 0f) {
-                    Spacer(Modifier.height(4.dp))
-                    Text(
-                        String.format(Locale.US, "Fine-zero trim: X %.1f°, Y %.1f°", rollTrim, pitchTrim),
-                        style = MaterialTheme.typography.labelMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                }
-            }
-        }
-
-        when (mode) {
-            LevelMode.SURFACE -> {
-                Canvas(
-                    modifier = Modifier
-                        .fillMaxWidth(0.78f)
-                        .aspectRatio(1f)
-                ) {
+            if (isHorizonMode) {
+                // Upright Horizon Mode (Liquid half-circle + dashed reference lines + center degree)
+                Canvas(modifier = Modifier.fillMaxSize()) {
                     val radius = size.minDimension / 2f
                     val center = Offset(size.width / 2f, size.height / 2f)
 
-                    drawCircle(
-                        color = if (isLevel) AlignedGreen.copy(alpha = 0.12f) else surfaceVariant.copy(alpha = 0.5f),
-                        radius = radius
-                    )
-                    drawCircle(
-                        color = activeColor,
-                        radius = radius,
-                        style = Stroke(width = if (isLevel) 6.dp.toPx() else 4.dp.toPx())
-                    )
-                    drawCircle(
-                        color = onSurface.copy(alpha = 0.25f),
-                        radius = radius * 0.25f,
-                        style = Stroke(width = 2.dp.toPx())
-                    )
-                    drawLine(
-                        color = onSurface.copy(alpha = 0.2f),
-                        start = Offset(center.x - radius, center.y),
-                        end = Offset(center.x + radius, center.y),
-                        strokeWidth = 1.5.dp.toPx()
-                    )
-                    drawLine(
-                        color = onSurface.copy(alpha = 0.2f),
-                        start = Offset(center.x, center.y - radius),
-                        end = Offset(center.x, center.y + radius),
-                        strokeWidth = 1.5.dp.toPx()
-                    )
-
-                    val maxTilt = 45f
-                    val dx = (roll / maxTilt).coerceIn(-1f, 1f) * (radius * 0.72f)
-                    val dy = (pitch / maxTilt).coerceIn(-1f, 1f) * (radius * 0.72f)
-                    val dist = sqrt(dx * dx + dy * dy)
-                    val clampedPos = if (dist > radius * 0.72f) {
-                        val scale = (radius * 0.72f) / dist
-                        Offset(center.x + dx * scale, center.y + dy * scale)
-                    } else {
-                        Offset(center.x + dx, center.y + dy)
+                    val circlePath = Path().apply {
+                        addOval(Rect(center.x - radius, center.y - radius, center.x + radius, center.y + radius))
                     }
 
+                    clipPath(circlePath) {
+                        rotate(degrees = -horizonDeg, pivot = center) {
+                            drawRect(
+                                color = fillColor.copy(alpha = 0.22f),
+                                topLeft = Offset(center.x - radius * 1.5f, center.y - radius * 1.5f),
+                                size = androidx.compose.ui.geometry.Size(radius * 3f, radius * 1.5f)
+                            )
+                            drawLine(
+                                color = fillColor,
+                                start = Offset(center.x - radius * 1.5f, center.y),
+                                end = Offset(center.x + radius * 1.5f, center.y),
+                                strokeWidth = 3.dp.toPx()
+                            )
+                        }
+                    }
+
+                    // Dashed horizontal equator lines on left & right
+                    val dashEffect = PathEffect.dashPathEffect(floatArrayOf(10f, 8f), 0f)
+                    drawLine(
+                        color = if (isLevel) AlignedGreen.copy(alpha = 0.7f) else onSurface.copy(alpha = 0.45f),
+                        start = Offset(center.x - radius + 6.dp.toPx(), center.y),
+                        end = Offset(center.x - 42.dp.toPx(), center.y),
+                        strokeWidth = 1.5.dp.toPx(),
+                        pathEffect = dashEffect
+                    )
+                    drawLine(
+                        color = if (isLevel) AlignedGreen.copy(alpha = 0.7f) else onSurface.copy(alpha = 0.45f),
+                        start = Offset(center.x + 42.dp.toPx(), center.y),
+                        end = Offset(center.x + radius - 6.dp.toPx(), center.y),
+                        strokeWidth = 1.5.dp.toPx(),
+                        pathEffect = dashEffect
+                    )
+
                     drawCircle(
-                        color = activeColor,
-                        radius = min(radius * 0.16f, 28.dp.toPx()),
-                        center = clampedPos
+                        color = fillColor,
+                        radius = radius,
+                        style = Stroke(width = 2.5.dp.toPx())
                     )
                 }
-            }
-            LevelMode.HORIZONTAL -> {
-                Canvas(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(96.dp)
-                ) {
-                    val h = size.height
-                    val w = size.width
-                    drawRoundRect(
-                        color = if (isLevel) AlignedGreen.copy(alpha = 0.12f) else surfaceVariant.copy(alpha = 0.6f),
-                        cornerRadius = CornerRadius(h / 2f, h / 2f),
-                        size = size
-                    )
-                    drawRoundRect(
-                        color = activeColor,
-                        cornerRadius = CornerRadius(h / 2f, h / 2f),
-                        size = size,
-                        style = Stroke(width = if (isLevel) 5.dp.toPx() else 3.dp.toPx())
-                    )
-                    val cx = w / 2f
-                    val cy = h / 2f
-                    drawLine(
-                        color = onSurface.copy(alpha = 0.35f),
-                        start = Offset(cx - 24.dp.toPx(), 8.dp.toPx()),
-                        end = Offset(cx - 24.dp.toPx(), h - 8.dp.toPx()),
-                        strokeWidth = 2.dp.toPx()
-                    )
-                    drawLine(
-                        color = onSurface.copy(alpha = 0.35f),
-                        start = Offset(cx + 24.dp.toPx(), 8.dp.toPx()),
-                        end = Offset(cx + 24.dp.toPx(), h - 8.dp.toPx()),
-                        strokeWidth = 2.dp.toPx()
-                    )
-                    val offsetX = (roll / 45f).coerceIn(-1f, 1f) * (w * 0.38f)
+
+                Text(
+                    text = "${horizonDeg.roundToInt()}°",
+                    fontSize = 54.sp,
+                    fontWeight = FontWeight.Light,
+                    color = if (isLevel) AlignedGreen else onSurface
+                )
+            } else {
+                // Flat Surface Mode (Outer ring + eclipse bubble + center '+' crosshair)
+                Canvas(modifier = Modifier.fillMaxSize()) {
+                    val radius = size.minDimension / 2f
+                    val center = Offset(size.width / 2f, size.height / 2f)
+
+                    val circlePath = Path().apply {
+                        addOval(Rect(center.x - radius, center.y - radius, center.x + radius, center.y + radius))
+                    }
+
+                    if (!isLevel) {
+                        val maxAngle = 35f
+                        val dx = (roll / maxAngle).coerceIn(-1f, 1f) * radius * 0.75f
+                        val dy = (pitch / maxAngle).coerceIn(-1f, 1f) * radius * 0.75f
+                        clipPath(circlePath) {
+                            drawCircle(
+                                color = onSurface,
+                                radius = radius,
+                                center = Offset(center.x + dx, center.y + dy)
+                            )
+                        }
+                    }
+
+                    // Outer crisp ring
                     drawCircle(
-                        color = activeColor,
-                        radius = h * 0.32f,
-                        center = Offset(cx + offsetX, cy)
+                        color = fillColor,
+                        radius = radius,
+                        style = Stroke(width = 2.5.dp.toPx())
                     )
-                }
-            }
-            LevelMode.VERTICAL -> {
-                Canvas(
-                    modifier = Modifier
-                        .height(260.dp)
-                        .fillMaxWidth(0.28f)
-                ) {
-                    val w = size.width
-                    val h = size.height
-                    drawRoundRect(
-                        color = if (isLevel) AlignedGreen.copy(alpha = 0.12f) else surfaceVariant.copy(alpha = 0.6f),
-                        cornerRadius = CornerRadius(w / 2f, w / 2f),
-                        size = size
-                    )
-                    drawRoundRect(
-                        color = activeColor,
-                        cornerRadius = CornerRadius(w / 2f, w / 2f),
-                        size = size,
-                        style = Stroke(width = if (isLevel) 5.dp.toPx() else 3.dp.toPx())
-                    )
-                    val cx = w / 2f
-                    val cy = h / 2f
+
+                    // Center '+' crosshair
+                    val crossLen = 14.dp.toPx()
+                    val crossColor = if (isLevel) AlignedGreen else onSurface.copy(alpha = 0.85f)
                     drawLine(
-                        color = onSurface.copy(alpha = 0.35f),
-                        start = Offset(8.dp.toPx(), cy - 24.dp.toPx()),
-                        end = Offset(w - 8.dp.toPx(), cy - 24.dp.toPx()),
-                        strokeWidth = 2.dp.toPx()
+                        color = crossColor,
+                        start = Offset(center.x - crossLen, center.y),
+                        end = Offset(center.x + crossLen, center.y),
+                        strokeWidth = 2.dp.toPx(),
+                        cap = StrokeCap.Round
                     )
                     drawLine(
-                        color = onSurface.copy(alpha = 0.35f),
-                        start = Offset(8.dp.toPx(), cy + 24.dp.toPx()),
-                        end = Offset(w - 8.dp.toPx(), cy + 24.dp.toPx()),
-                        strokeWidth = 2.dp.toPx()
-                    )
-                    val normalizedTilt = if (verticalTilt > 90f) verticalTilt - 180f else if (verticalTilt < -90f) verticalTilt + 180f else verticalTilt
-                    val offsetY = (normalizedTilt / 45f).coerceIn(-1f, 1f) * (h * 0.38f)
-                    drawCircle(
-                        color = activeColor,
-                        radius = w * 0.32f,
-                        center = Offset(cx, cy + offsetY)
+                        color = crossColor,
+                        start = Offset(center.x, center.y - crossLen),
+                        end = Offset(center.x, center.y + crossLen),
+                        strokeWidth = 2.dp.toPx(),
+                        cap = StrokeCap.Round
                     )
                 }
             }
         }
 
-        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+        // Bottom Vertical / Horizontal angle readout + safe calibration controls
+        Column(
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(16.dp)
+        ) {
+            if (!isHorizonMode) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceEvenly
+                ) {
+                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                        Text(
+                            "Vertical",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        Spacer(Modifier.height(4.dp))
+                        Text(
+                            text = "${pitch.roundToInt()}°",
+                            fontSize = 32.sp,
+                            fontWeight = FontWeight.Light,
+                            color = if (isLevel) AlignedGreen else onSurface
+                        )
+                    }
+                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                        Text(
+                            "Horizontal",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        Spacer(Modifier.height(4.dp))
+                        Text(
+                            text = "${roll.roundToInt()}°",
+                            fontSize = 32.sp,
+                            fontWeight = FontWeight.Light,
+                            color = if (isLevel) AlignedGreen else onSurface
+                        )
+                    }
+                }
+            } else {
+                Text(
+                    text = if (isLevel) "Perfectly Level" else "Horizon Tilt",
+                    style = MaterialTheme.typography.titleMedium,
+                    color = if (isLevel) AlignedGreen else MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+
             trimWarning?.let { warn ->
                 Text(
                     text = warn,
                     style = MaterialTheme.typography.labelMedium,
-                    color = MaterialTheme.colorScheme.error,
-                    modifier = Modifier.padding(bottom = 6.dp)
+                    color = MaterialTheme.colorScheme.error
                 )
             }
+
             Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                 Button(onClick = {
                     haptics.tap()
-                    if (abs(trueRoll) <= 5f && abs(truePitch) <= 5f) {
+                    if (abs(trueRoll) <= 2f && abs(truePitch) <= 2f) {
                         rollTrim = trueRoll
                         pitchTrim = truePitch
                         trimWarning = null
                     } else {
-                        trimWarning = "Lay phone nearly flat (within ±5°) to fine-zero camera bump."
+                        trimWarning = "Place phone flat on a level surface first to calibrate."
                     }
                 }) {
-                    Text("Fine-Zero (±5°)")
+                    Text("Calibrate 0°")
                 }
                 OutlinedButton(onClick = {
                     haptics.tap()

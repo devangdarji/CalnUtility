@@ -14,9 +14,9 @@ import androidx.compose.runtime.State
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.ui.platform.LocalContext
-import kotlin.math.abs
 import kotlin.math.atan2
 import kotlin.math.cos
+import kotlin.math.roundToInt
 import kotlin.math.sin
 import kotlin.math.sqrt
 
@@ -220,13 +220,13 @@ fun cardinalLabel(azimuth: Float): String = when (azimuth) {
     else -> "N"
 }
 
-fun alignedCardinal(azimuth: Float, toleranceDeg: Float = 1.5f): String? {
-    val normalized = ((azimuth % 360f) + 360f) % 360f
-    return when {
-        normalized <= toleranceDeg || normalized >= 360f - toleranceDeg -> "N"
-        abs(normalized - 90f) <= toleranceDeg -> "E"
-        abs(normalized - 180f) <= toleranceDeg -> "S"
-        abs(normalized - 270f) <= toleranceDeg -> "W"
+fun alignedCardinal(azimuth: Float): String? {
+    val rounded = (((azimuth.roundToInt() % 360) + 360) % 360)
+    return when (rounded) {
+        0 -> "N"
+        90 -> "E"
+        180 -> "S"
+        270 -> "W"
         else -> null
     }
 }
