@@ -46,10 +46,14 @@ An all-in-one, offline-first Android utility suite built with **Kotlin**, **Jetp
 - **UsageStats Analytics**: Track daily app usage time, launch/unlock summary, **Pie Chart** top-app breakdown, and **7-Day History Bar Chart** using `UsageStatsManager`.
 - **Daily Budget Alerts & Wellbeing Shortcut**: Configure daily usage thresholds monitored periodically by `WorkManager`, plus quick access to system Usage Access settings and Digital Wellbeing.
 
-### 9. Themes & Personalization
+### 9. Live System Stats & Resource Monitor
+- **Zero-Background Foreground Polling**: Samples live system metrics only while actively viewed (configurable `1s / 2s / 5s` or Pause), with 0% background battery drain.
+- **Vital Telemetry + Rolling Sparkline Graphs**: Live **Memory (RAM)**, **Download / Upload Network Speed & Wi-Fi/Cellular link details**, **Per-Core CPU Clock Frequencies** (when permitted by device kernel/SELinux), **Battery Temp / Current / Watts / Thermal Status**, **Internal Storage**, **System Uptime / Deep Sleep**, and **Display Refresh Rate**.
+
+### 10. Themes & Personalization
 - **Light, Dark, AMOLED Black & System Theme Modes**
 - **6 Curated Accent Palettes** + Android 12+ Material You Dynamic Color toggle
-- Global Haptic Feedback, Sensor Alignment Sound, Keep Screen On (Sensors), Calculator Button Shape, and Repo Version card.
+- Global Haptic Feedback, Sensor Alignment Sound, Keep Screen On (Sensors), Calculator Button Shape, and About App card.
 
 ---
 
@@ -75,7 +79,7 @@ calnutility/
 │       │   │   │   ├── theme/{Color,Theme,Type}.kt
 │       │   │   │   └── ui/AppIconImage.kt
 │       │   │   ├── features/
-│       │   │   │   ├── calculator/{CalculatorScreen,ExpressionEvaluator}.kt
+│       │   │   │   ├── calculator/{CalcHistoryStore,CalculatorScreen,ExpressionEvaluator}.kt
 │       │   │   │   ├── calendar/{CalendarDataStore,FestivalCalendarRepository,FestivalCalendarScreen,ReminderScheduler}.kt
 │       │   │   │   ├── converter/UnitConverterScreen.kt
 │       │   │   │   ├── datecalculator/DateCalculatorScreen.kt
@@ -83,7 +87,8 @@ calnutility/
 │       │   │   │   ├── privacy/{PermissionDashboardRepository,PermissionDashboardScreen}.kt
 │       │   │   │   ├── screentime/{ScreenTimeMonitorWorker,ScreenTimeRepository,ScreenTimeScreen}.kt
 │       │   │   │   ├── sensors/{CompassAndLevelScreen,OrientationSensorManager}.kt
-│       │   │   │   └── settings/SettingsScreen.kt
+│       │   │   │   ├── settings/SettingsScreen.kt
+│       │   │   │   └── stats/{SystemStatsRepository,SystemStatsScreen}.kt
 │       │   │   └── navigation/AppDestination.kt
 │       │   └── res/
 │       └── test/java/com/calnutility/app/ExpressionEvaluatorTest.kt

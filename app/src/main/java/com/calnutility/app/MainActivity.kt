@@ -60,6 +60,7 @@ import com.calnutility.app.features.privacy.PermissionDashboardScreen
 import com.calnutility.app.features.screentime.ScreenTimeScreen
 import com.calnutility.app.features.sensors.CompassAndLevelScreen
 import com.calnutility.app.features.settings.SettingsScreen
+import com.calnutility.app.features.stats.SystemStatsScreen
 import com.calnutility.app.navigation.AppDestination
 import com.calnutility.app.navigation.AppSection
 import kotlinx.coroutines.launch
@@ -245,6 +246,9 @@ private fun CalnUtilityRoot(
                     },
                     onOpenDrawer = ::openDrawer
                 )
+            }
+            composable(AppDestination.SYSTEM_STATS.route) {
+                SystemStatsScreen(onOpenDrawer = ::openDrawer)
             }
             composable(AppDestination.SETTINGS.route) {
                 SettingsScreen(

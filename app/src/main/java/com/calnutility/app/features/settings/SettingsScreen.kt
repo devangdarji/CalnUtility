@@ -346,11 +346,10 @@ fun SettingsScreen(
                                 }
                             }
                             Text(
-                                text = "https://github.com/devangdarji/CalnUtility",
+                                text = "Open-Source App • Find on GitHub",
                                 style = MaterialTheme.typography.bodyMedium,
-                                color = MaterialTheme.colorScheme.primary,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
+                                fontWeight = FontWeight.Medium,
+                                color = MaterialTheme.colorScheme.primary
                             )
                         }
                     }

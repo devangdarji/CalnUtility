@@ -6,6 +6,7 @@ import androidx.compose.material.icons.filled.CalendarMonth
 import androidx.compose.material.icons.filled.DateRange
 import androidx.compose.material.icons.filled.Explore
 import androidx.compose.material.icons.filled.Link
+import androidx.compose.material.icons.filled.Memory
 import androidx.compose.material.icons.filled.Security
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.SwapHoriz
@@ -36,6 +37,7 @@ enum class AppDestination(
 
     PERMISSIONS("permissions", "Privacy & Apps", "Perms & Info", Icons.Default.Security, AppSection.PRIVACY),
     SCREEN_TIME("screen_time", "Screen Time", "Usage & Limits", Icons.Default.Timer, AppSection.PRIVACY),
+    SYSTEM_STATS("system_stats", "System Stats", "Live CPU, RAM & Net", Icons.Default.Memory, AppSection.PRIVACY),
 
     SETTINGS("settings", "Settings", "Theme & Prefs", Icons.Default.Settings, AppSection.APP)
 }
