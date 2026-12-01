@@ -3,6 +3,7 @@ package com.calnutility.app.navigation
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Calculate
 import androidx.compose.material.icons.filled.CalendarMonth
+import androidx.compose.material.icons.filled.DataUsage
 import androidx.compose.material.icons.filled.DateRange
 import androidx.compose.material.icons.filled.Explore
 import androidx.compose.material.icons.filled.Link
@@ -37,6 +38,7 @@ enum class AppDestination(
 
     PERMISSIONS("permissions", "Privacy & Apps", "Perms & Info", Icons.Default.Security, AppSection.PRIVACY),
     SCREEN_TIME("screen_time", "Screen Time", "Usage & Limits", Icons.Default.Timer, AppSection.PRIVACY),
+    DATA_USAGE("data_usage", "Data Usage", "Wi-Fi & Mobile", Icons.Default.DataUsage, AppSection.PRIVACY),
     SYSTEM_STATS("system_stats", "System Stats", "Live CPU, RAM & Net", Icons.Default.Memory, AppSection.PRIVACY),
 
     SETTINGS("settings", "Settings", "Theme & Prefs", Icons.Default.Settings, AppSection.APP)

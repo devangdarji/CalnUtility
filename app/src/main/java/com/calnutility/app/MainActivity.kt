@@ -54,6 +54,7 @@ import com.calnutility.app.core.theme.CalnUtilityTheme
 import com.calnutility.app.features.calculator.CalculatorScreen
 import com.calnutility.app.features.calendar.FestivalCalendarScreen
 import com.calnutility.app.features.converter.UnitConverterScreen
+import com.calnutility.app.features.datausage.DataUsageScreen
 import com.calnutility.app.features.datecalculator.DateCalculatorScreen
 import com.calnutility.app.features.linkrouter.LinkRouterScreen
 import com.calnutility.app.features.privacy.PermissionDashboardScreen
@@ -246,6 +247,9 @@ private fun CalnUtilityRoot(
                     },
                     onOpenDrawer = ::openDrawer
                 )
+            }
+            composable(AppDestination.DATA_USAGE.route) {
+                DataUsageScreen(onOpenDrawer = ::openDrawer)
             }
             composable(AppDestination.SYSTEM_STATS.route) {
                 SystemStatsScreen(onOpenDrawer = ::openDrawer)

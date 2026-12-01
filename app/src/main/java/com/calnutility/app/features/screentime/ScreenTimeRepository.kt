@@ -77,28 +77,21 @@ object ScreenTimeRepository {
         }
     }
 
-    private fun getTrackedPackages(pm: PackageManager): Pair<Set<String>, Set<String>> {
-        val launcherIntent = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER)
-        val launchables = pm.queryIntentActivities(launcherIntent, PackageManager.MATCH_ALL)
-            .mapNotNull { it.activityInfo?.packageName }
-            .toMutableSet()
+    private val excludedUiPackages = setOf(
+        "com.android.systemui",
+        "android",
+        "com.android.permissioncontroller",
+        "com.google.android.permissioncontroller",
+        "com.android.packageinstaller",
+        "com.google.android.packageinstaller"
+    )
 
-        // Ensure core user-facing system settings / utility UIs are included if present
-        listOf("com.android.settings", "com.android.dialer", "com.google.android.dialer").forEach { pkg ->
-            if (runCatching { pm.getApplicationInfo(pkg, 0) }.isSuccess) {
-                launchables.add(pkg)
-            }
-        }
-
+    private fun getHomeAndExcludedPackages(pm: PackageManager): Set<String> {
         val homeIntent = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_HOME)
         val homePkgs = pm.queryIntentActivities(homeIntent, PackageManager.MATCH_ALL)
             .mapNotNull { it.activityInfo?.packageName }
             .toSet()
-
-        launchables.removeAll(homePkgs)
-        launchables.remove("com.android.systemui")
-        launchables.remove("android")
-        return launchables to homePkgs
+        return homePkgs + excludedUiPackages
     }
 
     suspend fun loadSummary(context: Context, forceRefresh: Boolean = false): ScreenTimeSummary = withContext(Dispatchers.IO) {
@@ -111,13 +104,13 @@ object ScreenTimeRepository {
         val usm = context.getSystemService(Context.USAGE_STATS_SERVICE) as? UsageStatsManager
             ?: return@withContext ScreenTimeSummary(0L, 0, 0, emptyList(), emptyList())
         val pm = context.packageManager
-        val (trackedPkgs, homePkgs) = getTrackedPackages(pm)
+        val excludedPkgs = getHomeAndExcludedPackages(pm)
 
         val zone = ZoneId.systemDefault()
         val today = LocalDate.now(zone)
         val todayStart = today.atStartOfDay(zone).toInstant().toEpochMilli()
 
-        val todayData = querySingleForegroundDay(usm, todayStart, now, trackedPkgs, homePkgs)
+        val todayData = querySingleForegroundDay(usm, todayStart, now, excludedPkgs)
         val todayTotal = todayData.appStats.values.sumOf { it.totalMillis }
         val todayOpens = todayData.appStats.values.sumOf { it.launches }
 
@@ -143,7 +136,7 @@ object ScreenTimeRepository {
             val start = d.atStartOfDay(zone).toInstant().toEpochMilli()
             val end = if (daysAgo == 0) now else d.plusDays(1).atStartOfDay(zone).toInstant().toEpochMilli()
             val dayResult = if (daysAgo == 0) todayData
-            else querySingleForegroundDay(usm, start, end, trackedPkgs, homePkgs)
+            else querySingleForegroundDay(usm, start, end, excludedPkgs)
             DailyUsageBar(
                 date = d,
                 dayLabel = d.dayOfWeek.getDisplayName(TextStyle.SHORT, Locale.getDefault()),
@@ -167,11 +160,11 @@ object ScreenTimeRepository {
     suspend fun loadTodayAlertSnapshot(context: Context): TodayAlertSnapshot = withContext(Dispatchers.IO) {
         val usm = context.getSystemService(Context.USAGE_STATS_SERVICE) as? UsageStatsManager
             ?: return@withContext TodayAlertSnapshot(0L, emptyMap())
-        val (trackedPkgs, homePkgs) = getTrackedPackages(context.packageManager)
+        val excludedPkgs = getHomeAndExcludedPackages(context.packageManager)
         val zone = ZoneId.systemDefault()
         val now = System.currentTimeMillis()
         val todayStart = LocalDate.now(zone).atStartOfDay(zone).toInstant().toEpochMilli()
-        val todayData = querySingleForegroundDay(usm, todayStart, now, trackedPkgs, homePkgs)
+        val todayData = querySingleForegroundDay(usm, todayStart, now, excludedPkgs)
         val map = todayData.appStats.mapValues { it.value.totalMillis }
         TodayAlertSnapshot(
             todayTotalMillis = map.values.sum(),
@@ -191,20 +184,20 @@ object ScreenTimeRepository {
     )
 
     /**
-     * Accurately computes screen time using UsageEvents for launchable user-facing apps:
+     * Accurately computes screen time using UsageEvents matching Digital Wellbeing behavior:
+     * - Tracks any user-facing foreground activity (excluding launchers, SystemUI, and OS permission popups).
      * - Looks back 6 hours before [startMillis] so midnight-crossing sessions aren't dropped.
      * - Tracks active components (`className`) per foreground package so sub-activity transitions
      *   and delayed `ACTIVITY_STOPPED` from a prior activity never terminate the active session
      *   or inflate open counts.
-     * - Closes sessions cleanly on SCREEN_NON_INTERACTIVE / KEYGUARD_SHOWN / launcher switch.
+     * - Closes stale sessions on SCREEN_NON_INTERACTIVE / KEYGUARD_SHOWN / SCREEN_INTERACTIVE / launcher switch.
      */
     @Suppress("DEPRECATION")
     private fun querySingleForegroundDay(
         usm: UsageStatsManager,
         startMillis: Long,
         endMillis: Long,
-        trackedPkgs: Set<String>,
-        homePkgs: Set<String>
+        excludedPkgs: Set<String>
     ): DayQueryResult {
         val result = mutableMapOf<String, UsageAcc>()
         val lookbackStart = startMillis - TimeUnit.HOURS.toMillis(6)
@@ -220,21 +213,18 @@ object ScreenTimeRepository {
         var lastEventMillis = 0L
         var unlocks = 0
 
-        val maxSingleSegmentMs = TimeUnit.HOURS.toMillis(3)
-        val sameAppTransitionGraceMs = 4_000L
+        val maxSingleSegmentMs = TimeUnit.HOURS.toMillis(6)
+        val sameAppTransitionGraceMs = 8_000L
 
         fun closeActiveSession(atMillis: Long, recordStats: Boolean) {
             val pkg = activePkg ?: return
-            if (recordStats && pkg in trackedPkgs && atMillis > startMillis && atMillis > sessionStartMillis) {
-                val totalSpan = atMillis - sessionStartMillis
-                if (totalSpan <= maxSingleSegmentMs) {
-                    val effectiveStart = maxOf(sessionStartMillis, startMillis)
-                    val delta = (atMillis - effectiveStart).coerceAtLeast(0L)
-                    if (delta > 0L) {
-                        val acc = result.getOrPut(pkg) { UsageAcc() }
-                        acc.totalMillis += delta
-                        if (atMillis > acc.lastUsed) acc.lastUsed = atMillis
-                    }
+            if (recordStats && pkg !in excludedPkgs && atMillis > startMillis && atMillis > sessionStartMillis) {
+                val effectiveStart = maxOf(sessionStartMillis, startMillis)
+                val delta = (atMillis - effectiveStart).coerceIn(0L, maxSingleSegmentMs)
+                if (delta > 0L) {
+                    val acc = result.getOrPut(pkg) { UsageAcc() }
+                    acc.totalMillis += delta
+                    if (atMillis > acc.lastUsed) acc.lastUsed = atMillis
                 }
             }
             if (atMillis > 0L) {
@@ -251,7 +241,8 @@ object ScreenTimeRepository {
             val ts = event.timeStamp
             if (ts < lookbackStart || ts > endMillis) continue
             val inDay = ts >= startMillis
-            if (inDay && ts > lastEventMillis) {
+            val prevEventTs = lastEventMillis
+            if (ts > lastEventMillis) {
                 lastEventMillis = ts
             }
             val pkg = event.packageName
@@ -264,14 +255,20 @@ object ScreenTimeRepository {
                     closeActiveSession(ts, recordStats = inDay)
                     lastClosedPkg = null
                 }
+                UsageEvents.Event.SCREEN_INTERACTIVE -> {
+                    // Screen just turned ON: if an unclosed session somehow spanned sleep, close it before wake gap
+                    if (activePkg != null && prevEventTs > sessionStartMillis && (ts - prevEventTs) > TimeUnit.MINUTES.toMillis(5)) {
+                        closeActiveSession(prevEventTs, recordStats = prevEventTs >= startMillis)
+                        lastClosedPkg = null
+                    }
+                }
                 UsageEvents.Event.KEYGUARD_HIDDEN -> {
                     if (inDay) unlocks++
                 }
                 UsageEvents.Event.ACTIVITY_RESUMED,
                 UsageEvents.Event.MOVE_TO_FOREGROUND -> {
-                    if (pkg != null && pkg in trackedPkgs) {
+                    if (pkg != null && pkg !in excludedPkgs) {
                         if (activePkg == pkg) {
-                            // Another activity inside the same app came to foreground
                             activeComponents.add(comp)
                         } else {
                             if (activePkg != null) {
@@ -291,7 +288,7 @@ object ScreenTimeRepository {
                                 if (ts > acc.lastUsed) acc.lastUsed = ts
                             }
                         }
-                    } else if (pkg != null && (pkg in homePkgs || pkg == "com.android.systemui" || pkg == "android")) {
+                    } else if (pkg != null && pkg in excludedPkgs) {
                         closeActiveSession(ts, recordStats = inDay)
                         lastClosedPkg = null
                     }
@@ -299,7 +296,7 @@ object ScreenTimeRepository {
                 UsageEvents.Event.ACTIVITY_PAUSED,
                 UsageEvents.Event.MOVE_TO_BACKGROUND -> {
                     if (pkg != null && pkg == activePkg) {
-                        if (!activeComponents.remove(comp) && activeComponents.size == 1 && "*" in activeComponents) {
+                        if (!activeComponents.remove(comp) && (comp == "*" || (activeComponents.size == 1 && "*" in activeComponents))) {
                             activeComponents.clear()
                         }
                         if (activeComponents.isEmpty()) {
