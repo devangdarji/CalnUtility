@@ -1,8 +1,14 @@
 package com.calnutility.app.features.settings
 
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Context
 import android.content.Intent
 import android.net.Uri
 import android.os.Build
+import android.widget.Toast
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -26,14 +32,23 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Code
+import androidx.compose.material.icons.filled.ContentCopy
+import androidx.compose.material.icons.filled.FileDownload
+import androidx.compose.material.icons.filled.FileUpload
 import androidx.compose.material.icons.filled.Menu
+import androidx.compose.material.icons.filled.Share
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SegmentedButton
 import androidx.compose.material3.SegmentedButtonDefaults
@@ -41,6 +56,7 @@ import androidx.compose.material3.SingleChoiceSegmentedButtonRow
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -48,6 +64,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -63,13 +80,18 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.repeatOnLifecycle
 import com.calnutility.app.BuildConfig
+import com.calnutility.app.CalnUtilityApp
+import com.calnutility.app.core.data.BackupManager
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import com.calnutility.app.core.data.CalcButtonShape
 import com.calnutility.app.core.data.UserSettings
 import com.calnutility.app.core.haptics.LocalHapticHelper
 import com.calnutility.app.core.theme.AccentPalette
 import com.calnutility.app.core.theme.ThemeMode
 import com.calnutility.app.features.screentime.ScreenTimeRepository
+import java.time.LocalDate
+import java.time.format.DateTimeFormatter
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -272,6 +294,196 @@ fun SettingsScreen(
             }
 
             val context = LocalContext.current
+            val scope = rememberCoroutineScope()
+            var showExportDialog by remember { mutableStateOf(false) }
+            var exportedJson by remember { mutableStateOf("") }
+            var showImportDialog by remember { mutableStateOf(false) }
+            var importInput by remember { mutableStateOf("") }
+
+            val saveBackupLauncher = rememberLauncherForActivityResult(
+                ActivityResultContracts.CreateDocument("application/json")
+            ) { uri ->
+                if (uri != null) {
+                    val ok = runCatching {
+                        context.contentResolver.openOutputStream(uri)?.use { os ->
+                            os.write(exportedJson.toByteArray(Charsets.UTF_8))
+                        }
+                    }.isSuccess
+                    Toast.makeText(
+                        context,
+                        if (ok) "Backup file saved" else "Could not write backup file",
+                        Toast.LENGTH_SHORT
+                    ).show()
+                }
+            }
+
+            val openBackupLauncher = rememberLauncherForActivityResult(
+                ActivityResultContracts.OpenDocument()
+            ) { uri ->
+                if (uri != null) {
+                    val text = runCatching {
+                        context.contentResolver.openInputStream(uri)?.bufferedReader()?.use { it.readText() }
+                    }.getOrNull()
+                    if (text != null) {
+                        importInput = text
+                    } else {
+                        Toast.makeText(context, "Could not read selected file", Toast.LENGTH_SHORT).show()
+                    }
+                }
+            }
+
+            Text("Backup & Restore (Settings & Notes)", style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.primary)
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                FilledTonalButton(
+                    onClick = {
+                        haptics.tap()
+                        exportedJson = BackupManager.exportJson(context, settings)
+                        showExportDialog = true
+                    },
+                    modifier = Modifier.weight(1f)
+                ) {
+                    Icon(Icons.Default.FileUpload, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Spacer(Modifier.width(6.dp))
+                    Text("Export", maxLines = 1)
+                }
+                OutlinedButton(
+                    onClick = {
+                        haptics.tap()
+                        importInput = ""
+                        showImportDialog = true
+                    },
+                    modifier = Modifier.weight(1f)
+                ) {
+                    Icon(Icons.Default.FileDownload, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Spacer(Modifier.width(6.dp))
+                    Text("Import", maxLines = 1)
+                }
+            }
+
+            if (showExportDialog) {
+                AlertDialog(
+                    onDismissRequest = { showExportDialog = false },
+                    title = { Text("Export Settings & Notes") },
+                    text = {
+                        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                            Text(
+                                "Copy, share, or save this simple JSON text backup:",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                            OutlinedTextField(
+                                value = exportedJson,
+                                onValueChange = {},
+                                readOnly = true,
+                                maxLines = 8,
+                                modifier = Modifier.fillMaxWidth()
+                            )
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                OutlinedButton(
+                                    onClick = {
+                                        haptics.tap()
+                                        val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+                                        cm.setPrimaryClip(ClipData.newPlainText("CalnUtility Backup", exportedJson))
+                                        Toast.makeText(context, "Backup copied to clipboard", Toast.LENGTH_SHORT).show()
+                                    },
+                                    modifier = Modifier.weight(1f)
+                                ) {
+                                    Icon(Icons.Default.ContentCopy, contentDescription = null, modifier = Modifier.size(16.dp))
+                                    Spacer(Modifier.width(4.dp))
+                                    Text("Copy")
+                                }
+                                OutlinedButton(
+                                    onClick = {
+                                        haptics.tap()
+                                        val share = Intent(Intent.ACTION_SEND).apply {
+                                            type = "text/plain"
+                                            putExtra(Intent.EXTRA_SUBJECT, "CalnUtility Backup")
+                                            putExtra(Intent.EXTRA_TEXT, exportedJson)
+                                        }
+                                        context.startActivity(Intent.createChooser(share, "Export Backup"))
+                                    },
+                                    modifier = Modifier.weight(1f)
+                                ) {
+                                    Icon(Icons.Default.Share, contentDescription = null, modifier = Modifier.size(16.dp))
+                                    Spacer(Modifier.width(4.dp))
+                                    Text("Share")
+                                }
+                            }
+                        }
+                    },
+                    confirmButton = {
+                        Button(onClick = {
+                            haptics.tap()
+                            val stamp = LocalDate.now().format(DateTimeFormatter.ofPattern("dd-MM-yyyy"))
+                            saveBackupLauncher.launch("calnutility-backup-$stamp.json")
+                        }) {
+                            Text("Save File")
+                        }
+                    },
+                    dismissButton = {
+                        TextButton(onClick = { showExportDialog = false }) { Text("Close") }
+                    }
+                )
+            }
+
+            if (showImportDialog) {
+                AlertDialog(
+                    onDismissRequest = { showImportDialog = false },
+                    title = { Text("Import Settings & Notes") },
+                    text = {
+                        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                            Text(
+                                "Paste exported JSON backup text below or load a .json file:",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                            OutlinedTextField(
+                                value = importInput,
+                                onValueChange = { importInput = it },
+                                placeholder = { Text("Paste backup text here…") },
+                                minLines = 5,
+                                maxLines = 8,
+                                modifier = Modifier.fillMaxWidth()
+                            )
+                            OutlinedButton(
+                                onClick = {
+                                    haptics.tap()
+                                    openBackupLauncher.launch(arrayOf("application/json", "text/plain", "*/*"))
+                                },
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Text("Choose Backup File")
+                            }
+                        }
+                    },
+                    confirmButton = {
+                        Button(
+                            enabled = importInput.isNotBlank(),
+                            onClick = {
+                                haptics.heavyTick()
+                                scope.launch {
+                                    val prefs = (context.applicationContext as CalnUtilityApp).preferences
+                                    val res = BackupManager.importJson(context, importInput, prefs)
+                                    Toast.makeText(context, res.message, Toast.LENGTH_LONG).show()
+                                    if (res.success) showImportDialog = false
+                                }
+                            }
+                        ) {
+                            Text("Import")
+                        }
+                    },
+                    dismissButton = {
+                        TextButton(onClick = { showImportDialog = false }) { Text("Cancel") }
+                    }
+                )
+            }
+
             Text("About App", style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.primary)
             Surface(
                 shape = RoundedCornerShape(22.dp),

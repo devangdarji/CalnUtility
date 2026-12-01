@@ -479,14 +479,7 @@ fun CalculatorScreen(
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Column {
-                        Text("Calculation History", style = MaterialTheme.typography.titleLarge)
-                        Text(
-                            "Last 1 year • ${history.size} calculations",
-                            style = MaterialTheme.typography.labelMedium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                    }
+                    Text("Calculation History", style = MaterialTheme.typography.titleLarge)
                     if (history.isNotEmpty()) {
                         IconButton(onClick = {
                             haptics.tap()
@@ -500,7 +493,7 @@ fun CalculatorScreen(
                 Spacer(Modifier.height(8.dp))
                 if (history.isEmpty()) {
                     Text(
-                        "No calculations in the last 1 year.",
+                        "No calculations yet.",
                         style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         modifier = Modifier.padding(vertical = 24.dp)
@@ -523,11 +516,23 @@ fun CalculatorScreen(
                                 horizontalArrangement = Arrangement.SpaceBetween,
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
+                                Column(horizontalAlignment = Alignment.Start) {
+                                    Text(
+                                        text = zdt.format(HistoryDateFormatter),
+                                        style = MaterialTheme.typography.labelMedium,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                    Text(
+                                        text = zdt.format(HistoryTimeFormatter),
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.8f)
+                                    )
+                                }
                                 Column(
                                     modifier = Modifier
                                         .weight(1f)
-                                        .padding(end = 12.dp),
-                                    horizontalAlignment = Alignment.Start
+                                        .padding(start = 12.dp),
+                                    horizontalAlignment = Alignment.End
                                 ) {
                                     Text(
                                         item.expression,
@@ -539,18 +544,6 @@ fun CalculatorScreen(
                                         style = MaterialTheme.typography.titleLarge,
                                         fontWeight = FontWeight.SemiBold,
                                         color = MaterialTheme.colorScheme.primary
-                                    )
-                                }
-                                Column(horizontalAlignment = Alignment.End) {
-                                    Text(
-                                        text = zdt.format(HistoryDateFormatter),
-                                        style = MaterialTheme.typography.labelMedium,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                                    )
-                                    Text(
-                                        text = zdt.format(HistoryTimeFormatter),
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.8f)
                                     )
                                 }
                             }

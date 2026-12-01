@@ -1,5 +1,8 @@
 package com.calnutility.app.features.stats
 
+import android.content.Intent
+import android.provider.Settings
+import android.widget.Toast
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
@@ -19,24 +22,31 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.ArrowDropDown
 import androidx.compose.material.icons.filled.BatteryChargingFull
+import androidx.compose.material.icons.filled.DeveloperMode
+import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.Memory
 import androidx.compose.material.icons.filled.Menu
 import androidx.compose.material.icons.filled.NetworkCheck
 import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PhoneAndroid
 import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.filled.SettingsApplications
 import androidx.compose.material.icons.filled.Speed
 import androidx.compose.material.icons.filled.Storage
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.FilterChip
+import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
@@ -85,7 +95,8 @@ fun SystemStatsScreen(onOpenDrawer: () -> Unit) {
     val listState = rememberLazyListState()
 
     var isPaused by rememberSaveable { mutableStateOf(false) }
-    var intervalMs by rememberSaveable { mutableLongStateOf(1000L) }
+    var intervalMs by rememberSaveable { mutableLongStateOf(5000L) }
+    var showIntervalMenu by remember { mutableStateOf(false) }
     var snapshot by remember { mutableStateOf<SystemStatsSnapshot?>(null) }
 
     val sampler = remember { SystemStatsSampler() }
@@ -172,24 +183,42 @@ fun SystemStatsScreen(onOpenDrawer: () -> Unit) {
                 contentPadding = PaddingValues(horizontal = 16.dp, vertical = 10.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
-                // Sampling interval & CalnUtility own lightweight footprint pill
+                // Sampling interval dropdown & CalnUtility own lightweight footprint pill
                 item(key = "controls") {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                            listOf(1000L to "1s", 2000L to "2s", 5000L to "5s").forEach { (ms, label) ->
-                                FilterChip(
-                                    selected = intervalMs == ms && !isPaused,
-                                    onClick = {
-                                        haptics.tap()
-                                        intervalMs = ms
-                                        isPaused = false
-                                    },
-                                    label = { Text(label) }
+                        Box {
+                            FilledTonalButton(onClick = {
+                                haptics.tap()
+                                showIntervalMenu = true
+                            }) {
+                                Text(
+                                    text = if (isPaused) "Paused" else "Poll: ${intervalMs / 1000}s",
+                                    maxLines = 1
                                 )
+                                Spacer(Modifier.width(4.dp))
+                                Icon(Icons.Default.ArrowDropDown, contentDescription = "Select interval")
+                            }
+                            DropdownMenu(
+                                expanded = showIntervalMenu,
+                                onDismissRequest = { showIntervalMenu = false }
+                            ) {
+                                listOf(1000L to "Every 1s", 2000L to "Every 2s", 5000L to "Every 5s (Default)", 10000L to "Every 10s", 30000L to "Every 30s").forEach { (ms, label) ->
+                                    DropdownMenuItem(
+                                        text = {
+                                            Text(if (!isPaused && intervalMs == ms) "✓ $label" else label)
+                                        },
+                                        onClick = {
+                                            haptics.tap()
+                                            intervalMs = ms
+                                            isPaused = false
+                                            showIntervalMenu = false
+                                        }
+                                    )
+                                }
                             }
                         }
                         val selfFootprint = buildString {
@@ -457,6 +486,65 @@ fun SystemStatsScreen(onOpenDrawer: () -> Unit) {
                                 style = MaterialTheme.typography.labelMedium,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
+                        }
+                    }
+                }
+
+                // 6. Native Android System & Developer Shortcuts
+                item(key = "native_shortcuts") {
+                    SectionCard(
+                        title = "Android System Shortcuts",
+                        icon = Icons.Default.SettingsApplications,
+                        badge = "Native OS"
+                    ) {
+                        Text(
+                            text = "Open Android's built-in hardware specifications or Developer Options (Running Services, Memory profiler, GPU monitoring).",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            OutlinedButton(
+                                onClick = {
+                                    haptics.tap()
+                                    val opened = runCatching {
+                                        context.startActivity(Intent(Settings.ACTION_DEVICE_INFO_SETTINGS))
+                                    }.isSuccess
+                                    if (!opened) {
+                                        runCatching { context.startActivity(Intent(Settings.ACTION_SETTINGS)) }
+                                    }
+                                },
+                                modifier = Modifier.weight(1f)
+                            ) {
+                                Icon(Icons.Default.Info, contentDescription = null, modifier = Modifier.size(18.dp))
+                                Spacer(Modifier.width(6.dp))
+                                Text("System Info", maxLines = 1)
+                            }
+                            FilledTonalButton(
+                                onClick = {
+                                    haptics.tap()
+                                    val devOpened = runCatching {
+                                        context.startActivity(Intent(Settings.ACTION_APPLICATION_DEVELOPMENT_SETTINGS))
+                                    }.isSuccess
+                                    if (!devOpened) {
+                                        Toast.makeText(
+                                            context,
+                                            "Developer Options disabled — tap Build Number 7x in About Phone",
+                                            Toast.LENGTH_LONG
+                                        ).show()
+                                        runCatching {
+                                            context.startActivity(Intent(Settings.ACTION_DEVICE_INFO_SETTINGS))
+                                        }
+                                    }
+                                },
+                                modifier = Modifier.weight(1f)
+                            ) {
+                                Icon(Icons.Default.DeveloperMode, contentDescription = null, modifier = Modifier.size(18.dp))
+                                Spacer(Modifier.width(6.dp))
+                                Text("Developer Opts", maxLines = 1)
+                            }
                         }
                     }
                 }

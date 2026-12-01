@@ -121,4 +121,24 @@ class AppPreferences(private val context: Context) {
     suspend fun setScreenTimeAlertsEnabled(enabled: Boolean) {
         context.dataStore.edit { it[Keys.SCREEN_TIME_ALERTS] = enabled }
     }
+
+    suspend fun applyBackupSettings(backup: SettingsBackup) {
+        val safeTheme = runCatching { ThemeMode.valueOf(backup.themeMode) }.getOrNull()
+        val safePalette = runCatching { AccentPalette.valueOf(backup.accentPalette) }.getOrNull()
+        val safeShape = runCatching { CalcButtonShape.valueOf(backup.calcButtonShape) }.getOrNull()
+        context.dataStore.edit { prefs ->
+            safeTheme?.let { prefs[Keys.THEME_MODE] = it.name }
+            safePalette?.let { prefs[Keys.ACCENT_PALETTE] = it.name }
+            prefs[Keys.DYNAMIC_COLOR] = backup.dynamicColor
+            prefs[Keys.HAPTIC_FEEDBACK] = backup.hapticFeedback
+            prefs[Keys.SOUND_FEEDBACK] = backup.soundFeedback
+            prefs[Keys.KEEP_SCREEN_ON_SENSORS] = backup.keepScreenOnSensors
+            prefs[Keys.REMEMBER_RING] = backup.rememberRingEnabled
+            prefs[Keys.RADIAN_MODE] = backup.radianMode
+            prefs[Keys.STRIP_TRACKING] = backup.stripTrackingParamsByDefault
+            safeShape?.let { prefs[Keys.CALC_BUTTON_SHAPE] = it.name }
+            prefs[Keys.DAILY_SCREEN_TIME_LIMIT_MIN] = backup.dailyScreenTimeLimitMinutes.coerceIn(15, 600)
+            prefs[Keys.SCREEN_TIME_ALERTS] = backup.screenTimeAlertsEnabled
+        }
+    }
 }
