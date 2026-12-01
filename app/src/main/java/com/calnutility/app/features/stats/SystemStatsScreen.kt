@@ -95,7 +95,7 @@ fun SystemStatsScreen(onOpenDrawer: () -> Unit) {
     val listState = rememberLazyListState()
 
     var isPaused by rememberSaveable { mutableStateOf(false) }
-    var intervalMs by rememberSaveable { mutableLongStateOf(5000L) }
+    var intervalMs by rememberSaveable { mutableLongStateOf(1000L) }
     var showIntervalMenu by remember { mutableStateOf(false) }
     var snapshot by remember { mutableStateOf<SystemStatsSnapshot?>(null) }
 
@@ -206,7 +206,7 @@ fun SystemStatsScreen(onOpenDrawer: () -> Unit) {
                                 expanded = showIntervalMenu,
                                 onDismissRequest = { showIntervalMenu = false }
                             ) {
-                                listOf(1000L to "Every 1s", 2000L to "Every 2s", 5000L to "Every 5s (Default)", 10000L to "Every 10s", 30000L to "Every 30s").forEach { (ms, label) ->
+                                listOf(1000L to "Every 1s (Default)", 2000L to "Every 2s", 5000L to "Every 5s", 10000L to "Every 10s", 30000L to "Every 30s").forEach { (ms, label) ->
                                     DropdownMenuItem(
                                         text = {
                                             Text(if (!isPaused && intervalMs == ms) "✓ $label" else label)
