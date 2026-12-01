@@ -57,7 +57,7 @@ object ScreenTimeRepository {
 
     private val json = Json { ignoreUnknownKeys = true }
     private const val LIMITS_FILE = "app_time_limits.json"
-    private const val SUMMARY_CACHE_TTL_MS = 30_000L
+    private const val SUMMARY_CACHE_TTL_MS = 10_000L
 
     @Volatile
     private var cachedSummary: ScreenTimeSummary? = null
@@ -241,8 +241,7 @@ object ScreenTimeRepository {
             val ts = event.timeStamp
             if (ts < lookbackStart || ts > endMillis) continue
             val inDay = ts >= startMillis
-            val prevEventTs = lastEventMillis
-            if (ts > lastEventMillis) {
+            if (inDay && ts > lastEventMillis) {
                 lastEventMillis = ts
             }
             val pkg = event.packageName
@@ -254,13 +253,6 @@ object ScreenTimeRepository {
                 26 -> { // DEVICE_SHUTDOWN
                     closeActiveSession(ts, recordStats = inDay)
                     lastClosedPkg = null
-                }
-                UsageEvents.Event.SCREEN_INTERACTIVE -> {
-                    // Screen just turned ON: if an unclosed session somehow spanned sleep, close it before wake gap
-                    if (activePkg != null && prevEventTs > sessionStartMillis && (ts - prevEventTs) > TimeUnit.MINUTES.toMillis(5)) {
-                        closeActiveSession(prevEventTs, recordStats = prevEventTs >= startMillis)
-                        lastClosedPkg = null
-                    }
                 }
                 UsageEvents.Event.KEYGUARD_HIDDEN -> {
                     if (inDay) unlocks++

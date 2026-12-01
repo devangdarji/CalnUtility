@@ -83,7 +83,7 @@ object DataUsageRepository {
 
     private const val PREFS_NAME = "data_usage_prefs"
     private const val KEY_MOBILE_LIMIT_GB = "monthly_mobile_limit_gb"
-    private const val CACHE_TTL_MS = 60_000L
+    private const val CACHE_TTL_MS = 15_000L
 
     private val dateFmt = DateTimeFormatter.ofPattern("dd-MM-yyyy")
     private val shortDateFmt = DateTimeFormatter.ofPattern("dd-MM")
@@ -168,26 +168,42 @@ object DataUsageRepository {
             }
             .sortedByDescending { it.totalBytes }
 
-        // Build daily bars using querySummaryForDevice so system/tethering totals align with Android Settings
+        // Build daily bars using querySummaryForDevice; pad full month (1..30/31) for This Month
+        val chartEndDate = if (period == DataUsagePeriod.CURRENT_MONTH) {
+            YearMonth.from(today).atEndOfMonth()
+        } else {
+            endDateInclusive
+        }
         val dailyBars = mutableListOf<DailyDataUsageBar>()
         var cursorDate = startDate
-        while (!cursorDate.isAfter(endDateInclusive)) {
-            val dStart = cursorDate.atStartOfDay(zone).toInstant().toEpochMilli()
-            val dEnd = if (cursorDate == today && period != DataUsagePeriod.LAST_MONTH) {
-                now
-            } else {
-                cursorDate.plusDays(1).atStartOfDay(zone).toInstant().toEpochMilli()
-            }
-            val dayWifi = nsm?.let { queryDeviceBytes(it, ConnectivityManager.TYPE_WIFI, dStart, dEnd) }
-            val dayMobile = nsm?.let { queryDeviceBytes(it, ConnectivityManager.TYPE_MOBILE, dStart, dEnd) }
-            dailyBars.add(
-                DailyDataUsageBar(
-                    date = cursorDate,
-                    label = cursorDate.format(shortDateFmt),
-                    mobileBytes = (dayMobile?.first ?: 0L) + (dayMobile?.second ?: 0L),
-                    wifiBytes = (dayWifi?.first ?: 0L) + (dayWifi?.second ?: 0L)
+        while (!cursorDate.isAfter(chartEndDate)) {
+            if (cursorDate.isAfter(today) && period == DataUsagePeriod.CURRENT_MONTH) {
+                dailyBars.add(
+                    DailyDataUsageBar(
+                        date = cursorDate,
+                        label = cursorDate.format(shortDateFmt),
+                        mobileBytes = 0L,
+                        wifiBytes = 0L
+                    )
                 )
-            )
+            } else {
+                val dStart = cursorDate.atStartOfDay(zone).toInstant().toEpochMilli()
+                val dEnd = if (cursorDate == today && period != DataUsagePeriod.LAST_MONTH) {
+                    now
+                } else {
+                    cursorDate.plusDays(1).atStartOfDay(zone).toInstant().toEpochMilli()
+                }
+                val dayWifi = nsm?.let { queryDeviceBytes(it, ConnectivityManager.TYPE_WIFI, dStart, dEnd) }
+                val dayMobile = nsm?.let { queryDeviceBytes(it, ConnectivityManager.TYPE_MOBILE, dStart, dEnd) }
+                dailyBars.add(
+                    DailyDataUsageBar(
+                        date = cursorDate,
+                        label = cursorDate.format(shortDateFmt),
+                        mobileBytes = (dayMobile?.first ?: 0L) + (dayMobile?.second ?: 0L),
+                        wifiBytes = (dayWifi?.first ?: 0L) + (dayWifi?.second ?: 0L)
+                    )
+                )
+            }
             cursorDate = cursorDate.plusDays(1)
         }
 
@@ -215,8 +231,8 @@ object DataUsageRepository {
         val fgTotal = apps.sumOf { it.foregroundBytes }
         val bgTotal = apps.sumOf { it.backgroundBytes }
 
-        val dayCount = dailyBars.size.coerceAtLeast(1)
-        val avgDaily = combinedTotal / dayCount
+        val elapsedDaysCount = dailyBars.count { !it.date.isAfter(today) || period == DataUsagePeriod.LAST_MONTH }.coerceAtLeast(1)
+        val avgDaily = combinedTotal / elapsedDaysCount
         val projectedMonth = if (period == DataUsagePeriod.CURRENT_MONTH) {
             val daysInMonth = YearMonth.from(today).lengthOfMonth()
             val elapsed = today.dayOfMonth.coerceAtLeast(1)

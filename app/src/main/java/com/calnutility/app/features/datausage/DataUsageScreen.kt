@@ -9,6 +9,8 @@ import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -16,6 +18,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -33,7 +36,6 @@ import androidx.compose.material.icons.automirrored.filled.OpenInNew
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.DataUsage
 import androidx.compose.material.icons.filled.Menu
-import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.SimCard
 import androidx.compose.material.icons.filled.Wifi
@@ -58,6 +60,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -72,15 +75,21 @@ import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.calnutility.app.core.haptics.LocalHapticHelper
 import com.calnutility.app.core.ui.AppIconImage
 import com.calnutility.app.features.privacy.PermissionDashboardRepository
+import java.time.format.DateTimeFormatter
 import kotlin.math.roundToInt
 
 private enum class NetworkTypeFilter(val label: String) {
@@ -136,14 +145,27 @@ fun DataUsageScreen(onOpenDrawer: () -> Unit) {
     var mobileLimitGb by remember { mutableIntStateOf(DataUsageRepository.getMonthlyMobileLimitGb(context)) }
     var showPlanLimitDialog by remember { mutableStateOf(false) }
 
+    val lifecycleOwner = LocalLifecycleOwner.current
+    DisposableEffect(lifecycleOwner) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) {
+                reloadTrigger++
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
+
     LaunchedEffect(selectedPeriod, reloadTrigger) {
-        loading = true
+        if (summary == null || summary?.period != selectedPeriod) {
+            loading = true
+        }
         hasUsageAccess = PermissionDashboardRepository.hasUsageAccess(context)
         if (hasUsageAccess) {
             summary = DataUsageRepository.loadSummary(
                 context = context,
                 period = selectedPeriod,
-                forceRefresh = reloadTrigger > 0
+                forceRefresh = false
             )
         }
         loading = false
@@ -174,17 +196,33 @@ fun DataUsageScreen(onOpenDrawer: () -> Unit) {
                             )
                         }
                     }
-                    IconButton(onClick = {
-                        haptics.tap()
-                        openNativeDataUsageSettings(context)
-                    }) {
-                        Icon(Icons.AutoMirrored.Filled.OpenInNew, contentDescription = "System Data Usage")
-                    }
-                    IconButton(onClick = {
-                        haptics.tap()
-                        reloadTrigger++
-                    }) {
-                        Icon(Icons.Default.Refresh, contentDescription = "Refresh")
+                    Row(
+                        modifier = Modifier
+                            .padding(end = 8.dp)
+                            .clip(RoundedCornerShape(50))
+                            .background(MaterialTheme.colorScheme.secondaryContainer)
+                            .clickable {
+                                haptics.tap()
+                                openNativeDataUsageSettings(context)
+                            }
+                            .padding(horizontal = 10.dp, vertical = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        Text(
+                            text = "OS Meter",
+                            style = MaterialTheme.typography.labelMedium,
+                            fontWeight = FontWeight.SemiBold,
+                            color = MaterialTheme.colorScheme.onSecondaryContainer,
+                            maxLines = 1,
+                            softWrap = false
+                        )
+                        Icon(
+                            imageVector = Icons.AutoMirrored.Filled.OpenInNew,
+                            contentDescription = "Open Android Data Usage Meter",
+                            tint = MaterialTheme.colorScheme.onSecondaryContainer,
+                            modifier = Modifier.size(14.dp)
+                        )
                     }
                 }
             )
@@ -343,14 +381,21 @@ fun DataUsageScreen(onOpenDrawer: () -> Unit) {
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
                                 Text(
-                                    "${data.period.label} (${data.periodRangeLabel})",
-                                    style = MaterialTheme.typography.labelLarge
+                                    text = "${data.period.label} (${data.periodRangeLabel})",
+                                    style = MaterialTheme.typography.labelLarge,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .padding(end = 8.dp)
                                 )
                                 Text(
                                     text = if (mobileLimitGb > 0) "Plan: ${mobileLimitGb} GB" else "Set Plan",
                                     style = MaterialTheme.typography.labelLarge,
                                     color = MaterialTheme.colorScheme.primary,
                                     fontWeight = FontWeight.SemiBold,
+                                    maxLines = 1,
+                                    softWrap = false,
                                     modifier = Modifier.clickable {
                                         haptics.tap()
                                         showPlanLimitDialog = true
@@ -453,26 +498,17 @@ fun DataUsageScreen(onOpenDrawer: () -> Unit) {
                                 style = MaterialTheme.typography.labelMedium,
                                 fontWeight = FontWeight.Medium
                             )
-
-                            FilledTonalButton(
-                                onClick = {
-                                    haptics.tap()
-                                    openNativeDataUsageSettings(context)
-                                },
-                                modifier = Modifier.fillMaxWidth()
-                            ) {
-                                Icon(Icons.AutoMirrored.Filled.OpenInNew, contentDescription = null, modifier = Modifier.size(16.dp))
-                                Spacer(Modifier.width(6.dp))
-                                Text("Open Android Data Usage Meter")
-                            }
                         }
                     }
                 }
 
-                // Daily Stacked Mobile vs Wi-Fi Bar Chart
+                // Interactive Daily Bar Chart (supports full month & tap/slide selection)
                 if (data.dailyBars.size > 1) {
                     item(key = "daily_chart") {
-                        DailyDataBarChartCard(bars = data.dailyBars)
+                        DailyDataBarChartCard(
+                            bars = data.dailyBars,
+                            filter = networkFilter
+                        )
                     }
                 }
 
@@ -691,8 +727,26 @@ fun DataUsageScreen(onOpenDrawer: () -> Unit) {
 }
 
 @Composable
-private fun DailyDataBarChartCard(bars: List<DailyDataUsageBar>) {
-    val maxBytes = bars.maxOfOrNull { it.totalBytes }?.coerceAtLeast(1L) ?: 1L
+private fun DailyDataBarChartCard(
+    bars: List<DailyDataUsageBar>,
+    filter: NetworkTypeFilter
+) {
+    val haptics = LocalHapticHelper.current
+    var selectedIdx by remember(bars) { mutableStateOf<Int?>(null) }
+    val selectedColor = Color(0xFF2ED17A)
+    val trackColor = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.08f)
+    val gridColor = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)
+    val fullDateFmt = remember { DateTimeFormatter.ofPattern("dd-MM-yyyy") }
+
+    fun valueForBar(bar: DailyDataUsageBar): Long = when (filter) {
+        NetworkTypeFilter.ALL -> bar.totalBytes
+        NetworkTypeFilter.MOBILE -> bar.mobileBytes
+        NetworkTypeFilter.WIFI -> bar.wifiBytes
+    }
+
+    val maxBytes = bars.maxOfOrNull { valueForBar(it) }?.coerceAtLeast(1L) ?: 1L
+    val selectedBar = selectedIdx?.let { bars.getOrNull(it) }
+
     Card(
         shape = RoundedCornerShape(20.dp),
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerHigh),
@@ -704,64 +758,202 @@ private fun DailyDataBarChartCard(bars: List<DailyDataUsageBar>) {
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Text("Daily Usage Trend", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
-                Row(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                        Box(Modifier.size(8.dp).clip(CircleShape).background(mobileColor))
-                        Text("Mobile", style = MaterialTheme.typography.labelSmall)
-                    }
-                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                        Box(Modifier.size(8.dp).clip(CircleShape).background(wifiColor))
-                        Text("Wi-Fi", style = MaterialTheme.typography.labelSmall)
+                Text("Daily Usage (${filter.label})", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                if (filter == NetworkTypeFilter.ALL) {
+                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                            Box(Modifier.size(8.dp).clip(CircleShape).background(mobileColor))
+                            Text("Mobile", style = MaterialTheme.typography.labelSmall)
+                        }
+                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                            Box(Modifier.size(8.dp).clip(CircleShape).background(wifiColor))
+                            Text("Wi-Fi", style = MaterialTheme.typography.labelSmall)
+                        }
                     }
                 }
             }
 
-            Canvas(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(110.dp)
-            ) {
-                val count = bars.size.coerceAtLeast(1)
-                val slotW = size.width / count
-                val barW = (slotW * 0.62f).coerceIn(4.dp.toPx(), 24.dp.toPx())
-                bars.forEachIndexed { idx, bar ->
-                    val x = idx * slotW + (slotW - barW) / 2f
-                    val totalH = (bar.totalBytes.toFloat() / maxBytes.toFloat()) * size.height
-                    val mobileH = (bar.mobileBytes.toFloat() / maxBytes.toFloat()) * size.height
-                    val wifiH = (totalH - mobileH).coerceAtLeast(0f)
-
-                    if (totalH > 1.dp.toPx()) {
-                        // Wi-Fi stacked above Mobile
-                        if (wifiH > 0f) {
-                            drawRoundRect(
-                                color = wifiColor,
-                                topLeft = Offset(x, size.height - totalH),
-                                size = Size(barW, wifiH),
-                                cornerRadius = CornerRadius(3.dp.toPx(), 3.dp.toPx())
-                            )
+            // Selected Day Callout Pill (or tap instruction)
+            if (selectedBar != null) {
+                val chosenTotal = valueForBar(selectedBar)
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(14.dp))
+                        .background(MaterialTheme.colorScheme.surfaceContainerLowest.copy(alpha = 0.9f))
+                        .clickable {
+                            haptics.tap()
+                            selectedIdx = null
                         }
-                        if (mobileH > 0f) {
-                            drawRoundRect(
-                                color = mobileColor,
-                                topLeft = Offset(x, size.height - mobileH),
-                                size = Size(barW, mobileH),
-                                cornerRadius = CornerRadius(3.dp.toPx(), 3.dp.toPx())
-                            )
-                        }
-                    } else {
-                        drawRoundRect(
-                            color = Color.Gray.copy(alpha = 0.25f),
-                            topLeft = Offset(x, size.height - 2.dp.toPx()),
-                            size = Size(barW, 2.dp.toPx()),
-                            cornerRadius = CornerRadius(2.dp.toPx(), 2.dp.toPx())
+                        .padding(horizontal = 12.dp, vertical = 8.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                        Text(
+                            text = selectedBar.date.format(fullDateFmt),
+                            style = MaterialTheme.typography.labelMedium,
+                            color = selectedColor,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                        Text(
+                            text = "Mobile ${DataUsageRepository.formatDataBytes(selectedBar.mobileBytes)} • Wi-Fi ${DataUsageRepository.formatDataBytes(selectedBar.wifiBytes)}",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
                     }
+                    Text(
+                        text = DataUsageRepository.formatDataBytes(chosenTotal),
+                        style = MaterialTheme.typography.titleLarge,
+                        fontWeight = FontWeight.Bold,
+                        color = selectedColor
+                    )
+                }
+            } else {
+                Text(
+                    text = "Tap or slide across any bar to inspect that day",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(145.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Canvas(
+                    modifier = Modifier
+                        .weight(1f)
+                        .fillMaxHeight()
+                        .pointerInput(bars.size) {
+                            detectTapGestures { offset ->
+                                val count = bars.size.coerceAtLeast(1)
+                                val idx = ((offset.x / size.width.toFloat()) * count).toInt().coerceIn(0, count - 1)
+                                haptics.tap()
+                                selectedIdx = if (selectedIdx == idx) null else idx
+                            }
+                        }
+                        .pointerInput(bars.size) {
+                            detectHorizontalDragGestures { change, _ ->
+                                change.consume()
+                                val count = bars.size.coerceAtLeast(1)
+                                val idx = ((change.position.x / size.width.toFloat()) * count).toInt().coerceIn(0, count - 1)
+                                if (selectedIdx != idx) {
+                                    haptics.tap()
+                                    selectedIdx = idx
+                                }
+                            }
+                        }
+                ) {
+                    val count = bars.size.coerceAtLeast(1)
+                    val slotW = size.width / count
+                    val barW = (slotW * 0.66f).coerceIn(4.dp.toPx(), 24.dp.toPx())
+                    val dash = PathEffect.dashPathEffect(floatArrayOf(6f, 6f))
+
+                    // Subtle horizontal grid lines (half & top)
+                    listOf(0f, 0.5f, 1f).forEach { frac ->
+                        val y = size.height * frac
+                        drawLine(gridColor, Offset(0f, y), Offset(size.width, y), strokeWidth = 0.8.dp.toPx(), pathEffect = dash)
+                    }
+
+                    bars.forEachIndexed { idx, bar ->
+                        val x = idx * slotW + (slotW - barW) / 2f
+                        val isSelected = selectedIdx == idx
+                        val hasSelection = selectedIdx != null
+
+                        // Full-height dark background track bar like reference screenshot
+                        drawRoundRect(
+                            color = if (isSelected) selectedColor.copy(alpha = 0.16f) else trackColor,
+                            topLeft = Offset(x, 0f),
+                            size = Size(barW, size.height),
+                            cornerRadius = CornerRadius(2.5.dp.toPx(), 2.5.dp.toPx())
+                        )
+
+                        val barValue = valueForBar(bar)
+                        if (barValue > 0L) {
+                            val totalH = (barValue.toFloat() / maxBytes.toFloat()).coerceIn(0f, 1f) * size.height
+                            val alpha = if (hasSelection && !isSelected) 0.28f else 1f
+
+                            if (isSelected) {
+                                drawRoundRect(
+                                    color = selectedColor,
+                                    topLeft = Offset(x, size.height - totalH),
+                                    size = Size(barW, totalH),
+                                    cornerRadius = CornerRadius(2.5.dp.toPx(), 2.5.dp.toPx())
+                                )
+                            } else when (filter) {
+                                NetworkTypeFilter.ALL -> {
+                                    val mobileH = (bar.mobileBytes.toFloat() / maxBytes.toFloat()).coerceIn(0f, 1f) * size.height
+                                    val wifiH = (totalH - mobileH).coerceAtLeast(0f)
+                                    if (wifiH > 0f) {
+                                        drawRoundRect(
+                                            color = wifiColor.copy(alpha = alpha),
+                                            topLeft = Offset(x, size.height - totalH),
+                                            size = Size(barW, wifiH),
+                                            cornerRadius = CornerRadius(2.5.dp.toPx(), 2.5.dp.toPx())
+                                        )
+                                    }
+                                    if (mobileH > 0f) {
+                                        drawRoundRect(
+                                            color = mobileColor.copy(alpha = alpha),
+                                            topLeft = Offset(x, size.height - mobileH),
+                                            size = Size(barW, mobileH),
+                                            cornerRadius = CornerRadius(2.5.dp.toPx(), 2.5.dp.toPx())
+                                        )
+                                    }
+                                }
+                                NetworkTypeFilter.MOBILE -> {
+                                    drawRoundRect(
+                                        color = mobileColor.copy(alpha = alpha),
+                                        topLeft = Offset(x, size.height - totalH),
+                                        size = Size(barW, totalH),
+                                        cornerRadius = CornerRadius(2.5.dp.toPx(), 2.5.dp.toPx())
+                                    )
+                                }
+                                NetworkTypeFilter.WIFI -> {
+                                    drawRoundRect(
+                                        color = wifiColor.copy(alpha = alpha),
+                                        topLeft = Offset(x, size.height - totalH),
+                                        size = Size(barW, totalH),
+                                        cornerRadius = CornerRadius(2.5.dp.toPx(), 2.5.dp.toPx())
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+
+                // Right-side Y-axis scale labels
+                Spacer(Modifier.width(8.dp))
+                Column(
+                    modifier = Modifier.fillMaxHeight(),
+                    verticalArrangement = Arrangement.SpaceBetween,
+                    horizontalAlignment = Alignment.End
+                ) {
+                    Text(
+                        DataUsageRepository.formatCompactData(maxBytes),
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    Text(
+                        DataUsageRepository.formatCompactData(maxBytes / 2L),
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    Text(
+                        "0",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
                 }
             }
 
             Row(
-                modifier = Modifier.fillMaxWidth(),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(end = 36.dp),
                 horizontalArrangement = Arrangement.SpaceBetween
             ) {
                 val first = bars.firstOrNull()?.label ?: ""
@@ -771,11 +963,7 @@ private fun DailyDataBarChartCard(bars: List<DailyDataUsageBar>) {
                 if (bars.size > 4) {
                     Text(mid, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
-                Text(
-                    "$last (Peak ${DataUsageRepository.formatCompactData(maxBytes)})",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
+                Text(last, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
         }
     }
