@@ -50,6 +50,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -75,7 +76,8 @@ import java.util.Locale
 @Composable
 fun DateCalculatorScreen(onOpenDrawer: () -> Unit) {
     val haptics = LocalHapticHelper.current
-    var selectedTab by remember { mutableIntStateOf(0) }
+    var selectedTab by rememberSaveable { mutableIntStateOf(0) }
+    val scrollState = rememberScrollState()
     val tabs = listOf("Age", "Difference", "Add / Sub")
 
     Scaffold(
@@ -114,7 +116,7 @@ fun DateCalculatorScreen(onOpenDrawer: () -> Unit) {
             Column(
                 modifier = Modifier
                     .fillMaxSize()
-                    .verticalScroll(rememberScrollState())
+                    .verticalScroll(scrollState)
                     .padding(16.dp),
                 verticalArrangement = Arrangement.spacedBy(14.dp)
             ) {
@@ -130,14 +132,15 @@ fun DateCalculatorScreen(onOpenDrawer: () -> Unit) {
 
 @Composable
 private fun AgeCalculatorTab() {
-    var birthDate by remember { mutableStateOf<LocalDate?>(null) }
+    var birthDateIso by rememberSaveable { mutableStateOf<String?>(null) }
+    val birthDate = remember(birthDateIso) { birthDateIso?.let { runCatching { LocalDate.parse(it) }.getOrNull() } }
     val today = remember { LocalDate.now() }
 
     DateSelectorField(
         label = "Date of Birth",
         date = birthDate,
         placeholder = "Select Date of Birth",
-        onDateSelected = { birthDate = it }
+        onDateSelected = { birthDateIso = it.toString() }
     )
 
     val picked = birthDate ?: return
@@ -261,11 +264,13 @@ private fun StatTile(
 
 @Composable
 private fun DateDifferenceTab() {
-    var startDate by remember { mutableStateOf<LocalDate?>(null) }
-    var endDate by remember { mutableStateOf<LocalDate?>(null) }
+    var startDateIso by rememberSaveable { mutableStateOf<String?>(null) }
+    var endDateIso by rememberSaveable { mutableStateOf<String?>(null) }
+    val startDate = remember(startDateIso) { startDateIso?.let { runCatching { LocalDate.parse(it) }.getOrNull() } }
+    val endDate = remember(endDateIso) { endDateIso?.let { runCatching { LocalDate.parse(it) }.getOrNull() } }
 
-    DateSelectorField("Start Date", startDate, "Select Start Date") { startDate = it }
-    DateSelectorField("End Date", endDate, "Select End Date") { endDate = it }
+    DateSelectorField("Start Date", startDate, "Select Start Date") { startDateIso = it.toString() }
+    DateSelectorField("End Date", endDate, "Select End Date") { endDateIso = it.toString() }
 
     val s = startDate ?: return
     val e = endDate ?: return
@@ -304,11 +309,12 @@ private fun DateDifferenceTab() {
 @Composable
 private fun AddSubtractDaysTab() {
     val haptics = LocalHapticHelper.current
-    var baseDate by remember { mutableStateOf<LocalDate?>(null) }
-    var isAdd by remember { mutableStateOf(true) }
-    var daysText by remember { mutableStateOf("") }
+    var baseDateIso by rememberSaveable { mutableStateOf<String?>(null) }
+    val baseDate = remember(baseDateIso) { baseDateIso?.let { runCatching { LocalDate.parse(it) }.getOrNull() } }
+    var isAdd by rememberSaveable { mutableStateOf(true) }
+    var daysText by rememberSaveable { mutableStateOf("") }
 
-    DateSelectorField("Reference Date", baseDate, "Select Reference Date") { baseDate = it }
+    DateSelectorField("Reference Date", baseDate, "Select Reference Date") { baseDateIso = it.toString() }
 
     SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
         SegmentedButton(
@@ -371,7 +377,7 @@ private fun DateSelectorField(
     val editFmt = remember { DateTimeFormatter.ofPattern("dd-MM-yyyy") }
 
     var showVisualPicker by remember { mutableStateOf(false) }
-    var typeMode by remember { mutableStateOf(false) }
+    var typeMode by rememberSaveable(label) { mutableStateOf(false) }
     var typedText by remember(date) { mutableStateOf(date?.format(editFmt) ?: "") }
     var parseError by remember { mutableStateOf(false) }
 

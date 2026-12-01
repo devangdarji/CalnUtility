@@ -3,6 +3,7 @@ package com.calnutility.app.features.settings
 import android.content.Intent
 import android.net.Uri
 import android.os.Build
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -14,6 +15,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -22,7 +24,6 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.OpenInNew
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Code
 import androidx.compose.material.icons.filled.Menu
@@ -37,6 +38,7 @@ import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SegmentedButton
 import androidx.compose.material3.SegmentedButtonDefaults
 import androidx.compose.material3.SingleChoiceSegmentedButtonRow
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
@@ -50,12 +52,16 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.repeatOnLifecycle
 import com.calnutility.app.BuildConfig
 import kotlinx.coroutines.delay
 import com.calnutility.app.core.data.CalcButtonShape
@@ -266,12 +272,14 @@ fun SettingsScreen(
             }
 
             val context = LocalContext.current
-            Text("About & Open Source", style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.primary)
-            Card(
-                shape = RoundedCornerShape(18.dp),
-                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow),
+            Text("About App", style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.primary)
+            Surface(
+                shape = RoundedCornerShape(22.dp),
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f)),
+                tonalElevation = 2.dp,
                 modifier = Modifier
                     .fillMaxWidth()
+                    .clip(RoundedCornerShape(22.dp))
                     .clickable {
                         haptics.tap()
                         val intent = Intent(
@@ -281,44 +289,71 @@ fun SettingsScreen(
                         runCatching { context.startActivity(intent) }
                     }
             ) {
-                Row(
+                Box(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(16.dp),
-                    verticalAlignment = Alignment.CenterVertically
+                        .background(
+                            Brush.linearGradient(
+                                colors = listOf(
+                                    MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.42f),
+                                    MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.25f)
+                                )
+                            )
+                        )
+                        .padding(18.dp)
                 ) {
-                    Icon(
-                        imageVector = Icons.Default.Code,
-                        contentDescription = null,
-                        tint = MaterialTheme.colorScheme.primary,
-                        modifier = Modifier.size(28.dp)
-                    )
-                    Spacer(Modifier.width(14.dp))
-                    Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                        Text(
-                            text = "CalnUtility v${BuildConfig.VERSION_NAME}",
-                            style = MaterialTheme.typography.titleMedium,
-                            fontWeight = FontWeight.Bold
-                        )
-                        Text(
-                            text = "https://github.com/devangdarji/CalnUtility",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.primary,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                        Text(
-                            text = "Version Code ${BuildConfig.VERSION_CODE} • Tap to view repository & releases",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(48.dp)
+                                .clip(RoundedCornerShape(14.dp))
+                                .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.14f)),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.Code,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.size(26.dp)
+                            )
+                        }
+                        Spacer(Modifier.width(14.dp))
+                        Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(5.dp)) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Text(
+                                    text = "CalnUtility",
+                                    style = MaterialTheme.typography.titleLarge,
+                                    fontWeight = FontWeight.Bold
+                                )
+                                Box(
+                                    modifier = Modifier
+                                        .clip(RoundedCornerShape(50))
+                                        .background(MaterialTheme.colorScheme.primaryContainer)
+                                        .padding(horizontal = 10.dp, vertical = 2.dp)
+                                ) {
+                                    Text(
+                                        text = "v${BuildConfig.VERSION_NAME}",
+                                        style = MaterialTheme.typography.labelMedium,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = MaterialTheme.colorScheme.onPrimaryContainer
+                                    )
+                                }
+                            }
+                            Text(
+                                text = "https://github.com/devangdarji/CalnUtility",
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.primary,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
                     }
-                    Icon(
-                        imageVector = Icons.AutoMirrored.Filled.OpenInNew,
-                        contentDescription = "Open GitHub repository",
-                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.size(18.dp)
-                    )
                 }
             }
 
@@ -329,6 +364,7 @@ fun SettingsScreen(
 
 @Composable
 private fun LightweightEmojiFooter() {
+    val lifecycleOwner = LocalLifecycleOwner.current
     val sets = remember {
         listOf(
             listOf("😍", "🔥", "🥳"),
@@ -336,28 +372,33 @@ private fun LightweightEmojiFooter() {
             listOf("😂", "🤯", "👏"),
             listOf("🙌", "🫶", "💖"),
             listOf("🥹", "🫡", "✨"),
-            listOf("🧮", "🧭", "📅"),
+            listOf("🧮", "🧭", "⚡"),
             listOf("🔒", "⏱️", "🔗"),
-            listOf("🚀", "⚡", "🎯"),
+            listOf("🚀", "🪄", "💫"),
             listOf("🌟", "🎉", "🌈"),
             listOf("🛠️", "📱", "☕"),
             listOf("🎧", "💡", "💎"),
-            listOf("👍", "✌️", "🤙")
+            listOf("🏆", "🥂", "👍"),
+            listOf("🔮", "🧠", "⚙️"),
+            listOf("✌️", "🤙", "🤝")
         )
     }
     var setIdx by remember { mutableIntStateOf(0) }
     var visibleCount by remember { mutableIntStateOf(0) }
 
-    LaunchedEffect(Unit) {
-        while (true) {
-            for (count in 1..3) {
-                visibleCount = count
-                delay(380)
+    // Runs only while Settings is active in foreground; pauses at zero CPU in background
+    LaunchedEffect(lifecycleOwner) {
+        lifecycleOwner.repeatOnLifecycle(Lifecycle.State.STARTED) {
+            while (true) {
+                for (count in 1..3) {
+                    visibleCount = count
+                    delay(380)
+                }
+                delay(620)
+                visibleCount = 0
+                delay(260)
+                setIdx = (setIdx + 1) % sets.size
             }
-            delay(620)
-            visibleCount = 0
-            delay(260)
-            setIdx = (setIdx + 1) % sets.size
         }
     }
 
@@ -366,16 +407,24 @@ private fun LightweightEmojiFooter() {
     Column(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(vertical = 12.dp),
+            .padding(vertical = 14.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.spacedBy(6.dp)
+        verticalArrangement = Arrangement.spacedBy(8.dp)
     ) {
+        Box(
+            modifier = Modifier
+                .clip(RoundedCornerShape(50))
+                .background(MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.7f))
+                .padding(horizontal = 20.dp, vertical = 8.dp),
+            contentAlignment = Alignment.Center
+        ) {
+            Text(
+                text = currentText.ifEmpty { " " },
+                fontSize = 23.sp
+            )
+        }
         Text(
-            text = currentText.ifEmpty { " " },
-            fontSize = 24.sp
-        )
-        Text(
-            text = "Built by Dev with ❤️ • v${BuildConfig.VERSION_NAME}",
+            text = "Built with ❤️ by Dev",
             style = MaterialTheme.typography.bodyMedium,
             fontWeight = FontWeight.Medium,
             color = MaterialTheme.colorScheme.onSurfaceVariant

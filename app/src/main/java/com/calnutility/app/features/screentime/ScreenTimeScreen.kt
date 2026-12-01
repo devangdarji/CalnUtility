@@ -26,6 +26,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -165,6 +166,7 @@ fun ScreenTimeScreen(
 ) {
     val context = LocalContext.current
     val haptics = LocalHapticHelper.current
+    val listState = rememberLazyListState()
 
     var hasUsageAccess by remember { mutableStateOf(PermissionDashboardRepository.hasUsageAccess(context)) }
     var summary by remember { mutableStateOf<ScreenTimeSummary?>(null) }
@@ -182,8 +184,12 @@ fun ScreenTimeScreen(
         loading = true
         hasUsageAccess = PermissionDashboardRepository.hasUsageAccess(context)
         if (hasUsageAccess) {
-            summary = ScreenTimeRepository.loadSummary(context)
-            ScreenTimeMonitorWorker.schedule(context)
+            summary = ScreenTimeRepository.loadSummary(context, forceRefresh = reloadTrigger > 0)
+            if (alertsEnabled) {
+                ScreenTimeMonitorWorker.schedule(context, runImmediate = false)
+            } else {
+                ScreenTimeMonitorWorker.cancel(context)
+            }
         }
         loading = false
     }
@@ -281,6 +287,7 @@ fun ScreenTimeScreen(
             val overLimit = data.todayTotalMillis >= limitMillis
 
             LazyColumn(
+                state = listState,
                 modifier = Modifier
                     .fillMaxSize()
                     .padding(innerPadding)
@@ -474,6 +481,9 @@ fun ScreenTimeScreen(
                                     }
                                 }
                                 onAlertsEnabledChange(enabled)
+                                if (!enabled) {
+                                    ScreenTimeMonitorWorker.cancel(context)
+                                }
                             }
                         )
                     }
@@ -503,7 +513,11 @@ fun ScreenTimeScreen(
             confirmButton = {
                 TextButton(onClick = {
                     onDailyLimitChange(sliderMin)
-                    ScreenTimeMonitorWorker.schedule(context)
+                    if (alertsEnabled) {
+                        ScreenTimeMonitorWorker.schedule(context)
+                    } else {
+                        ScreenTimeMonitorWorker.cancel(context)
+                    }
                     showLimitDialog = false
                 }) { Text("Save") }
             },

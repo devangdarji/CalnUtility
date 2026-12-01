@@ -36,6 +36,7 @@ import androidx.compose.foundation.text.input.TextFieldLineLimits
 import androidx.compose.foundation.text.input.TextFieldState
 import androidx.compose.foundation.text.input.delete
 import androidx.compose.foundation.text.input.placeCursorAtEnd
+import androidx.compose.foundation.text.input.rememberTextFieldState
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Backspace
 import androidx.compose.material.icons.filled.DeleteOutline
@@ -59,6 +60,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.ExperimentalComposeUiApi
@@ -68,6 +70,7 @@ import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.platform.InterceptPlatformTextInput
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -77,11 +80,12 @@ import androidx.compose.ui.unit.sp
 import com.calnutility.app.core.data.CalcButtonShape
 import com.calnutility.app.core.haptics.LocalHapticHelper
 import kotlinx.coroutines.awaitCancellation
+import java.time.Instant
+import java.time.ZoneId
+import java.time.format.DateTimeFormatter
 
-data class CalcHistoryItem(
-    val expression: String,
-    val result: String
-)
+private val HistoryDateFormatter = DateTimeFormatter.ofPattern("dd-MM-yyyy")
+private val HistoryTimeFormatter = DateTimeFormatter.ofPattern("hh:mm a")
 
 private fun TextFieldState.insertAtCursor(token: String) {
     edit {
@@ -129,12 +133,17 @@ fun CalculatorScreen(
     onToggleRadianMode: () -> Unit,
     onOpenDrawer: () -> Unit
 ) {
-    val textState = remember { TextFieldState() }
-    var errorText by remember { mutableStateOf<String?>(null) }
-    var showScientific by remember { mutableStateOf(false) }
-    var inverseMode by remember { mutableStateOf(false) }
-    var showHistory by remember { mutableStateOf(false) }
-    val history = remember { mutableStateListOf<CalcHistoryItem>() }
+    val context = LocalContext.current
+    val textState = rememberTextFieldState()
+    var errorText by rememberSaveable { mutableStateOf<String?>(null) }
+    var showScientific by rememberSaveable { mutableStateOf(false) }
+    var inverseMode by rememberSaveable { mutableStateOf(false) }
+    var showHistory by rememberSaveable { mutableStateOf(false) }
+    val history = remember {
+        mutableStateListOf<CalcHistoryItem>().apply {
+            addAll(CalcHistoryStore.load(context))
+        }
+    }
 
     val haptics = LocalHapticHelper.current
     val focusRequester = remember { FocusRequester() }
@@ -164,7 +173,9 @@ fun CalculatorScreen(
         ExpressionEvaluator.evaluate(expr, radianMode).fold(
             onSuccess = { value ->
                 val formatted = ExpressionEvaluator.formatResult(value)
-                history.add(0, CalcHistoryItem(expr, formatted))
+                val updated = CalcHistoryStore.add(context, expr, formatted)
+                history.clear()
+                history.addAll(updated)
                 textState.edit {
                     replace(0, length, formatted)
                     placeCursorAtEnd()
@@ -468,10 +479,18 @@ fun CalculatorScreen(
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Text("Calculation History", style = MaterialTheme.typography.titleLarge)
+                    Column {
+                        Text("Calculation History", style = MaterialTheme.typography.titleLarge)
+                        Text(
+                            "Last 1 year • ${history.size} calculations",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
                     if (history.isNotEmpty()) {
                         IconButton(onClick = {
                             haptics.tap()
+                            CalcHistoryStore.clear(context)
                             history.clear()
                         }) {
                             Icon(Icons.Default.DeleteOutline, contentDescription = "Clear history")
@@ -481,15 +500,18 @@ fun CalculatorScreen(
                 Spacer(Modifier.height(8.dp))
                 if (history.isEmpty()) {
                     Text(
-                        "No calculations yet.",
+                        "No calculations in the last 1 year.",
                         style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         modifier = Modifier.padding(vertical = 24.dp)
                     )
                 } else {
-                    LazyColumn(modifier = Modifier.height(300.dp)) {
-                        items(history) { item ->
-                            Column(
+                    LazyColumn(modifier = Modifier.height(340.dp)) {
+                        items(history, key = { it.id }) { item ->
+                            val zdt = remember(item.timestampMillis) {
+                                Instant.ofEpochMilli(item.timestampMillis).atZone(ZoneId.systemDefault())
+                            }
+                            Row(
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .clickable {
@@ -498,18 +520,39 @@ fun CalculatorScreen(
                                         showHistory = false
                                     }
                                     .padding(vertical = 10.dp),
-                                horizontalAlignment = Alignment.End
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
                             ) {
-                                Text(
-                                    item.expression,
-                                    style = MaterialTheme.typography.bodyMedium,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                )
-                                Text(
-                                    "= ${item.result}",
-                                    style = MaterialTheme.typography.titleLarge,
-                                    color = MaterialTheme.colorScheme.primary
-                                )
+                                Column(
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .padding(end = 12.dp),
+                                    horizontalAlignment = Alignment.Start
+                                ) {
+                                    Text(
+                                        item.expression,
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                    Text(
+                                        "= ${item.result}",
+                                        style = MaterialTheme.typography.titleLarge,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = MaterialTheme.colorScheme.primary
+                                    )
+                                }
+                                Column(horizontalAlignment = Alignment.End) {
+                                    Text(
+                                        text = zdt.format(HistoryDateFormatter),
+                                        style = MaterialTheme.typography.labelMedium,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                    Text(
+                                        text = zdt.format(HistoryTimeFormatter),
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.8f)
+                                    )
+                                }
                             }
                             HorizontalDivider()
                         }

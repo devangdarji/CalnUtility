@@ -66,6 +66,8 @@ fun rememberOrientationState(): State<OrientationState> {
         var smoothVertical = 0f
         var initializedGravity = false
         var currentNy = 0f
+        var lastReportedMagnetUt = -1f
+        var isRegistered = false
 
         fun updateCompassFromMatrix() {
             // Switch to upright coordinate remapping when phone is held vertically in hand
@@ -183,7 +185,10 @@ fun rememberOrientationState(): State<OrientationState> {
                                 lastMagnet[1] * lastMagnet[1] +
                                 lastMagnet[2] * lastMagnet[2]
                         )
-                        state.value = state.value.copy(magneticStrengthUt = strength)
+                        if (lastReportedMagnetUt < 0f || abs(strength - lastReportedMagnetUt) >= 1.5f) {
+                            lastReportedMagnetUt = strength
+                            state.value = state.value.copy(magneticStrengthUt = strength)
+                        }
                         if (rotationSensor == null && hasAccel) {
                             if (SensorManager.getRotationMatrix(rotationMatrix, null, lastAccel, lastMagnet)) {
                                 updateCompassFromMatrix()
@@ -201,6 +206,8 @@ fun rememberOrientationState(): State<OrientationState> {
         }
 
         fun registerAll() {
+            if (isRegistered) return
+            isRegistered = true
             if (rotationSensor != null) {
                 sensorManager.registerListener(listener, rotationSensor, SensorManager.SENSOR_DELAY_GAME)
             } else if (accelSensor != null && magnetSensor != null) {
@@ -218,12 +225,14 @@ fun rememberOrientationState(): State<OrientationState> {
                 state.value = state.value.copy(hasGravitySensor = false)
             }
 
-            if (magnetSensor != null) {
+            if (magnetSensor != null && (rotationSensor != null || !hasAccel)) {
                 sensorManager.registerListener(listener, magnetSensor, SensorManager.SENSOR_DELAY_UI)
             }
         }
 
         fun unregisterAll() {
+            if (!isRegistered) return
+            isRegistered = false
             sensorManager.unregisterListener(listener)
         }
 

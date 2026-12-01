@@ -51,6 +51,7 @@ import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -148,8 +149,8 @@ fun CompassAndLevelScreen(
 ) {
     val haptics = LocalHapticHelper.current
     val view = LocalView.current
-    var selectedTab by remember { mutableIntStateOf(initialTab) }
-    var soundEnabled by remember { mutableStateOf(soundDefault) }
+    var selectedTab by rememberSaveable { mutableIntStateOf(initialTab) }
+    var soundEnabled by rememberSaveable { mutableStateOf(soundDefault) }
     var showCalibDialog by remember { mutableStateOf(false) }
     val orientation by rememberOrientationState()
     val playTick = rememberWatchClickPlayer()

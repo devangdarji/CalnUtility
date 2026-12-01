@@ -21,7 +21,9 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
@@ -65,6 +67,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -107,59 +110,48 @@ fun PermissionDashboardScreen(onOpenDrawer: () -> Unit) {
     val context = LocalContext.current
     val haptics = LocalHapticHelper.current
 
+    // Hoisted above sub-screen returns so middle-of-list scroll position & filters survive Back & drawer navigation
+    val appsListState = rememberLazyListState()
+    val permListState = rememberLazyListState()
+    val permInspectorListState = rememberLazyListState()
+
     var apps by remember { mutableStateOf<List<AppPrivacyInfo>>(emptyList()) }
     var loading by remember { mutableStateOf(true) }
-    var activeTab by remember { mutableIntStateOf(0) }
-    var search by remember { mutableStateOf("") }
-    var showSearchBar by remember { mutableStateOf(false) }
+    var activeTab by rememberSaveable { mutableIntStateOf(0) }
+    var search by rememberSaveable { mutableStateOf("") }
+    var showSearchBar by rememberSaveable { mutableStateOf(false) }
 
-    var filterState by remember { mutableStateOf(MultiFilterState()) }
+    var scopeFilter by rememberSaveable { mutableStateOf(AppScopeFilter.USER) }
+    var highRiskOnly by rememberSaveable { mutableStateOf(false) }
+    var selectedCategoryNames by rememberSaveable { mutableStateOf(emptyList<String>()) }
+    val filterState = remember(scopeFilter, highRiskOnly, selectedCategoryNames) {
+        val cats = selectedCategoryNames.mapNotNull { name ->
+            runCatching { PermissionCategory.valueOf(name) }.getOrNull()
+        }.toSet()
+        MultiFilterState(scope = scopeFilter, highRiskOnly = highRiskOnly, requiredCategories = cats)
+    }
+    fun updateFilterState(next: MultiFilterState) {
+        scopeFilter = next.scope
+        highRiskOnly = next.highRiskOnly
+        selectedCategoryNames = next.requiredCategories.map { it.name }
+    }
+
     var showFilterDropdown by remember { mutableStateOf(false) }
-    var sortBy by remember { mutableStateOf(PrivacySort.RISK) }
+    var sortBy by rememberSaveable { mutableStateOf(PrivacySort.RISK) }
     var showSortMenu by remember { mutableStateOf(false) }
 
-    var inspectedApp by remember { mutableStateOf<AppPrivacyInfo?>(null) }
-    var inspectedPermission by remember { mutableStateOf<PermissionSummaryGroup?>(null) }
+    var inspectedAppPackage by rememberSaveable { mutableStateOf<String?>(null) }
+    var inspectedPermissionName by rememberSaveable { mutableStateOf<String?>(null) }
 
     var reloadTrigger by remember { mutableIntStateOf(0) }
     var hasUsageAccess by remember { mutableStateOf(PermissionDashboardRepository.hasUsageAccess(context)) }
-    var hideUsageBanner by remember { mutableStateOf(false) }
+    var hideUsageBanner by rememberSaveable { mutableStateOf(false) }
 
     LaunchedEffect(reloadTrigger) {
         loading = true
         hasUsageAccess = PermissionDashboardRepository.hasUsageAccess(context)
-        apps = PermissionDashboardRepository.loadApps(context)
+        apps = PermissionDashboardRepository.loadApps(context, forceRefresh = reloadTrigger > 0)
         loading = false
-    }
-
-    inspectedApp?.let { app ->
-        BackHandler { inspectedApp = null }
-        FullScreenAppInspector(
-            app = app,
-            hasUsageAccess = hasUsageAccess,
-            onBack = {
-                haptics.tap()
-                inspectedApp = null
-            }
-        )
-        return
-    }
-
-    inspectedPermission?.let { group ->
-        BackHandler { inspectedPermission = null }
-        FullScreenPermissionInspector(
-            group = group,
-            hasUsageAccess = hasUsageAccess,
-            onBack = {
-                haptics.tap()
-                inspectedPermission = null
-            },
-            onOpenApp = { app ->
-                haptics.tap()
-                inspectedApp = app
-            }
-        )
-        return
     }
 
     val filteredApps = remember(apps, search, filterState, sortBy) {
@@ -201,6 +193,44 @@ fun PermissionDashboardScreen(onOpenDrawer: () -> Unit) {
                 it.permissionName.contains(search, ignoreCase = true) ||
                 it.description.contains(search, ignoreCase = true)
         }
+    }
+
+    val inspectedApp = remember(apps, inspectedAppPackage) {
+        inspectedAppPackage?.let { pkg -> apps.find { it.packageName == pkg } }
+    }
+    val inspectedPermission = remember(permissionGroups, inspectedPermissionName) {
+        inspectedPermissionName?.let { name -> permissionGroups.find { it.permissionName == name } }
+    }
+
+    inspectedApp?.let { app ->
+        BackHandler { inspectedAppPackage = null }
+        FullScreenAppInspector(
+            app = app,
+            hasUsageAccess = hasUsageAccess,
+            onBack = {
+                haptics.tap()
+                inspectedAppPackage = null
+            }
+        )
+        return
+    }
+
+    inspectedPermission?.let { group ->
+        BackHandler { inspectedPermissionName = null }
+        FullScreenPermissionInspector(
+            group = group,
+            hasUsageAccess = hasUsageAccess,
+            listState = permInspectorListState,
+            onBack = {
+                haptics.tap()
+                inspectedPermissionName = null
+            },
+            onOpenApp = { app ->
+                haptics.tap()
+                inspectedAppPackage = app.packageName
+            }
+        )
+        return
     }
 
     Scaffold(
@@ -396,7 +426,7 @@ fun PermissionDashboardScreen(onOpenDrawer: () -> Unit) {
                                     },
                                     onClick = {
                                         haptics.tap()
-                                        filterState = filterState.copy(scope = scopeOption)
+                                        updateFilterState(filterState.copy(scope = scopeOption))
                                     }
                                 )
                             }
@@ -414,7 +444,7 @@ fun PermissionDashboardScreen(onOpenDrawer: () -> Unit) {
                                 },
                                 onClick = {
                                     haptics.tap()
-                                    filterState = filterState.copy(highRiskOnly = !filterState.highRiskOnly)
+                                    updateFilterState(filterState.copy(highRiskOnly = !filterState.highRiskOnly))
                                 }
                             )
                             HorizontalDivider()
@@ -432,7 +462,7 @@ fun PermissionDashboardScreen(onOpenDrawer: () -> Unit) {
                                         haptics.tap()
                                         val next = if (checked) filterState.requiredCategories - cat
                                         else filterState.requiredCategories + cat
-                                        filterState = filterState.copy(requiredCategories = next)
+                                        updateFilterState(filterState.copy(requiredCategories = next))
                                     }
                                 )
                             }
@@ -442,7 +472,7 @@ fun PermissionDashboardScreen(onOpenDrawer: () -> Unit) {
                                     text = { Text("Reset All Filters", color = MaterialTheme.colorScheme.error) },
                                     onClick = {
                                         haptics.tap()
-                                        filterState = MultiFilterState()
+                                        updateFilterState(MultiFilterState())
                                         showFilterDropdown = false
                                     }
                                 )
@@ -453,7 +483,7 @@ fun PermissionDashboardScreen(onOpenDrawer: () -> Unit) {
                     if (filterState.activeCount > 0) {
                         TextButton(onClick = {
                             haptics.tap()
-                            filterState = MultiFilterState()
+                            updateFilterState(MultiFilterState())
                         }) {
                             Text("Clear")
                         }
@@ -466,26 +496,28 @@ fun PermissionDashboardScreen(onOpenDrawer: () -> Unit) {
                     }
                 } else if (activeTab == 0) {
                     LazyColumn(
+                        state = appsListState,
                         verticalArrangement = Arrangement.spacedBy(6.dp),
                         modifier = Modifier.fillMaxSize()
                     ) {
                         items(filteredApps, key = { it.packageName }) { app ->
                             AppPrivacyRow(app = app, onClick = {
                                 haptics.tap()
-                                inspectedApp = app
+                                inspectedAppPackage = app.packageName
                             })
                         }
                         item { Spacer(Modifier.height(12.dp)) }
                     }
                 } else {
                     LazyColumn(
+                        state = permListState,
                         verticalArrangement = Arrangement.spacedBy(6.dp),
                         modifier = Modifier.fillMaxSize()
                     ) {
                         items(permissionGroups, key = { it.permissionName }) { group ->
                             PermissionGroupRow(group = group, onClick = {
                                 haptics.tap()
-                                inspectedPermission = group
+                                inspectedPermissionName = group.permissionName
                             })
                         }
                         item { Spacer(Modifier.height(12.dp)) }
@@ -505,7 +537,7 @@ private fun FullScreenAppInspector(
 ) {
     val context = LocalContext.current
     val haptics = LocalHapticHelper.current
-    var grantedOnly by remember { mutableStateOf(true) }
+    var grantedOnly by rememberSaveable(app.packageName) { mutableStateOf(true) }
     var nativeAbis by remember { mutableStateOf<List<String>?>(null) }
 
     LaunchedEffect(app.apkPath) {
@@ -747,10 +779,11 @@ private fun FullScreenAppInspector(
 private fun FullScreenPermissionInspector(
     group: PermissionSummaryGroup,
     hasUsageAccess: Boolean,
+    listState: LazyListState,
     onBack: () -> Unit,
     onOpenApp: (AppPrivacyInfo) -> Unit
 ) {
-    var showGranted by remember { mutableStateOf(true) }
+    var showGranted by rememberSaveable(group.permissionName) { mutableStateOf(true) }
     val appsToShow = if (showGranted) group.appsGranted else group.appsDenied
 
     Scaffold(
@@ -814,7 +847,7 @@ private fun FullScreenPermissionInspector(
                 )
             }
 
-            LazyColumn(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            LazyColumn(state = listState, verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 items(appsToShow, key = { it.packageName }) { app ->
                     Card(
                         shape = RoundedCornerShape(16.dp),

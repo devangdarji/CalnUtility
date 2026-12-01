@@ -107,6 +107,17 @@ data class PermissionSummaryGroup(
 
 object PermissionDashboardRepository {
 
+    private const val APPS_CACHE_TTL_MS = 60_000L
+
+    @Volatile
+    private var cachedApps: List<AppPrivacyInfo>? = null
+
+    @Volatile
+    private var cachedAtMillis: Long = 0L
+
+    @Volatile
+    private var cachedWithUsageAccess: Boolean = false
+
     fun hasUsageAccess(context: Context): Boolean {
         val appOps = context.getSystemService(Context.APP_OPS_SERVICE) as AppOpsManager
         val mode = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
@@ -126,10 +137,14 @@ object PermissionDashboardRepository {
         return mode == AppOpsManager.MODE_ALLOWED
     }
 
-    suspend fun loadApps(context: Context): List<AppPrivacyInfo> = withContext(Dispatchers.IO) {
+    suspend fun loadApps(context: Context, forceRefresh: Boolean = false): List<AppPrivacyInfo> = withContext(Dispatchers.IO) {
         val pm = context.packageManager
         val usageGranted = hasUsageAccess(context)
         val now = System.currentTimeMillis()
+        val cached = cachedApps
+        if (!forceRefresh && cached != null && cachedWithUsageAccess == usageGranted && (now - cachedAtMillis) < APPS_CACHE_TTL_MS) {
+            return@withContext cached
+        }
         val thirtyDaysAgo = now - TimeUnit.DAYS.toMillis(30)
         val sevenDaysAgo = now - TimeUnit.DAYS.toMillis(7)
 
@@ -275,7 +290,11 @@ object PermissionDashboardRepository {
                 wifiBytes30d = if (usageGranted) wifiMap[appInfo.uid] ?: 0L else null,
                 mobileBytes30d = if (usageGranted) mobileMap[appInfo.uid] ?: 0L else null
             )
-        }.sortedBy { it.appName.lowercase(Locale.getDefault()) }
+        }.sortedBy { it.appName.lowercase(Locale.getDefault()) }.also {
+            cachedApps = it
+            cachedAtMillis = System.currentTimeMillis()
+            cachedWithUsageAccess = usageGranted
+        }
     }
 
     /**

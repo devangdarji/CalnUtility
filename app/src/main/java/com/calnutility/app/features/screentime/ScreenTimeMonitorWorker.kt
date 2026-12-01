@@ -10,6 +10,7 @@ import android.media.AudioAttributes
 import android.media.RingtoneManager
 import android.os.Build
 import androidx.core.app.NotificationCompat
+import androidx.work.Constraints
 import androidx.work.CoroutineWorker
 import androidx.work.ExistingPeriodicWorkPolicy
 import androidx.work.OneTimeWorkRequestBuilder
@@ -31,17 +32,23 @@ class ScreenTimeMonitorWorker(
 
     override suspend fun doWork(): Result {
         val context = applicationContext
-        if (!PermissionDashboardRepository.hasUsageAccess(context)) return Result.success()
+        if (!PermissionDashboardRepository.hasUsageAccess(context)) {
+            cancel(context)
+            return Result.success()
+        }
 
         val prefs = (context.applicationContext as CalnUtilityApp).preferences
         val settings = prefs.settingsFlow.first()
-        if (!settings.screenTimeAlertsEnabled) return Result.success()
+        if (!settings.screenTimeAlertsEnabled) {
+            cancel(context)
+            return Result.success()
+        }
 
-        val summary = ScreenTimeRepository.loadSummary(context)
+        val snapshot = ScreenTimeRepository.loadTodayAlertSnapshot(context)
         val todayKey = LocalDate.now().toString()
         val alertPrefs = context.getSharedPreferences("screentime_alerts_sent", Context.MODE_PRIVATE)
 
-        val totalMinutesToday = TimeUnit.MILLISECONDS.toMinutes(summary.todayTotalMillis).toInt()
+        val totalMinutesToday = TimeUnit.MILLISECONDS.toMinutes(snapshot.todayTotalMillis).toInt()
         if (totalMinutesToday >= settings.dailyScreenTimeLimitMinutes) {
             val dailyFlag = "daily_${todayKey}_${settings.dailyScreenTimeLimitMinutes}"
             if (!alertPrefs.getBoolean(dailyFlag, false)) {
@@ -49,7 +56,7 @@ class ScreenTimeMonitorWorker(
                     context = context,
                     notifId = 8001,
                     title = "Daily Screen Time Limit Reached",
-                    body = "You've used your phone for ${ScreenTimeRepository.formatDuration(summary.todayTotalMillis)} today (limit: ${ScreenTimeRepository.formatMinutes(settings.dailyScreenTimeLimitMinutes)})."
+                    body = "You've used your phone for ${ScreenTimeRepository.formatDuration(snapshot.todayTotalMillis)} today (limit: ${ScreenTimeRepository.formatMinutes(settings.dailyScreenTimeLimitMinutes)})."
                 )
                 alertPrefs.edit().putBoolean(dailyFlag, true).apply()
             }
@@ -57,8 +64,8 @@ class ScreenTimeMonitorWorker(
 
         val appLimits = ScreenTimeRepository.loadAppLimits(context)
         for (limit in appLimits) {
-            val usage = summary.todayApps.find { it.packageName == limit.packageName } ?: continue
-            val usedMin = TimeUnit.MILLISECONDS.toMinutes(usage.totalMillis).toInt()
+            val appMillis = snapshot.appMillisByPackage[limit.packageName] ?: continue
+            val usedMin = TimeUnit.MILLISECONDS.toMinutes(appMillis).toInt()
             if (usedMin >= limit.limitMinutes) {
                 val appFlag = "app_${limit.packageName}_${todayKey}_${limit.limitMinutes}"
                 if (!alertPrefs.getBoolean(appFlag, false)) {
@@ -66,7 +73,7 @@ class ScreenTimeMonitorWorker(
                         context = context,
                         notifId = 8100 + (limit.packageName.hashCode() and 0xFFF),
                         title = "App Time Limit: ${limit.appName}",
-                        body = "Used ${limit.appName} for ${ScreenTimeRepository.formatDuration(usage.totalMillis)} today (limit: ${ScreenTimeRepository.formatMinutes(limit.limitMinutes)})."
+                        body = "Used ${limit.appName} for ${ScreenTimeRepository.formatDuration(appMillis)} today (limit: ${ScreenTimeRepository.formatMinutes(limit.limitMinutes)})."
                     )
                     alertPrefs.edit().putBoolean(appFlag, true).apply()
                 }
@@ -119,17 +126,26 @@ class ScreenTimeMonitorWorker(
     companion object {
         private const val WORK_NAME = "calnutility_screentime_monitor"
 
-        fun schedule(context: Context) {
+        fun schedule(context: Context, runImmediate: Boolean = true) {
             val wm = WorkManager.getInstance(context)
+            val constraints = Constraints.Builder()
+                .setRequiresBatteryNotLow(true)
+                .build()
             val periodic = PeriodicWorkRequestBuilder<ScreenTimeMonitorWorker>(15, TimeUnit.MINUTES)
+                .setConstraints(constraints)
                 .build()
             wm.enqueueUniquePeriodicWork(
                 WORK_NAME,
-                ExistingPeriodicWorkPolicy.UPDATE,
+                ExistingPeriodicWorkPolicy.KEEP,
                 periodic
             )
-            // Also run an immediate check right now
-            wm.enqueue(OneTimeWorkRequestBuilder<ScreenTimeMonitorWorker>().build())
+            if (runImmediate) {
+                wm.enqueue(OneTimeWorkRequestBuilder<ScreenTimeMonitorWorker>().build())
+            }
+        }
+
+        fun cancel(context: Context) {
+            WorkManager.getInstance(context).cancelUniqueWork(WORK_NAME)
         }
     }
 }

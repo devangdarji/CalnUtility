@@ -75,6 +75,7 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -142,22 +143,29 @@ fun FestivalCalendarScreen(
     val allFestivals = remember { FestivalCalendarRepository.loadEvents(context) }
     var rememberItems by remember { mutableStateOf(CalendarUserStore.loadAll(context)) }
 
-    val initialPage = remember {
+    val defaultPage = remember {
         val now = YearMonth.now()
         val diff = ((now.year - BaseYearMonth.year) * 12 + (now.monthValue - BaseYearMonth.monthValue))
         diff.coerceIn(0, TotalMonths - 1)
     }
-    val pagerState = rememberPagerState(initialPage = initialPage, pageCount = { TotalMonths })
+    var savedPage by rememberSaveable { mutableIntStateOf(defaultPage) }
+    val pagerState = rememberPagerState(initialPage = savedPage, pageCount = { TotalMonths })
+    LaunchedEffect(pagerState.currentPage) {
+        savedPage = pagerState.currentPage
+    }
     val listState = rememberLazyListState()
     val currentMonth = remember(pagerState.currentPage) {
         BaseYearMonth.plusMonths(pagerState.currentPage.toLong())
     }
 
-    var selectedDate by remember { mutableStateOf(LocalDate.now()) }
+    var selectedDateIso by rememberSaveable { mutableStateOf(LocalDate.now().toString()) }
+    val selectedDate = remember(selectedDateIso) {
+        runCatching { LocalDate.parse(selectedDateIso) }.getOrDefault(LocalDate.now())
+    }
     var highlightTrigger by remember { mutableIntStateOf(0) }
-    var monthFilter by remember { mutableStateOf(MonthEventFilter.ALL) }
-    var showSearchBar by remember { mutableStateOf(false) }
-    var searchQuery by remember { mutableStateOf("") }
+    var monthFilter by rememberSaveable { mutableStateOf(MonthEventFilter.ALL) }
+    var showSearchBar by rememberSaveable { mutableStateOf(false) }
+    var searchQuery by rememberSaveable { mutableStateOf("") }
     var showAllRememberSheet by remember { mutableStateOf(false) }
     var showCreateDialog by remember { mutableStateOf(false) }
     var editingItem by remember { mutableStateOf<RememberItem?>(null) }
@@ -290,9 +298,9 @@ fun FestivalCalendarScreen(
                     }
                     IconButton(onClick = {
                         haptics.tap()
-                        selectedDate = LocalDate.now()
+                        selectedDateIso = LocalDate.now().toString()
                         highlightTrigger++
-                        scope.launch { pagerState.animateScrollToPage(initialPage) }
+                        scope.launch { pagerState.animateScrollToPage(defaultPage) }
                     }) {
                         Icon(Icons.Default.Today, contentDescription = "Today")
                     }
@@ -402,7 +410,7 @@ fun FestivalCalendarScreen(
                             rememberItems = rememberItems,
                             onSelectDate = { d ->
                                 haptics.tap()
-                                selectedDate = d
+                                selectedDateIso = d.toString()
                                 highlightTrigger++
                             }
                         )

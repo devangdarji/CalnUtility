@@ -21,6 +21,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
+import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
@@ -72,6 +73,7 @@ import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -253,7 +255,9 @@ private val unitCatalog: Map<ConverterCategory, List<UnitDef>> = mapOf(
 @Composable
 fun UnitConverterScreen(onOpenDrawer: () -> Unit) {
     val haptics = LocalHapticHelper.current
-    var activeCategory by remember { mutableStateOf<ConverterCategory?>(null) }
+    var activeCategory by rememberSaveable { mutableStateOf<ConverterCategory?>(null) }
+    val gridState = rememberLazyGridState()
+    val detailScrollState = rememberScrollState()
 
     BackHandler(enabled = activeCategory != null) {
         haptics.tap()
@@ -294,6 +298,7 @@ fun UnitConverterScreen(onOpenDrawer: () -> Unit) {
         if (cat == null) {
             // First Screen: Clean Category Grid (no duplicate header selector!)
             LazyVerticalGrid(
+                state = gridState,
                 columns = GridCells.Fixed(2),
                 contentPadding = PaddingValues(16.dp),
                 horizontalArrangement = Arrangement.spacedBy(12.dp),
@@ -343,7 +348,7 @@ fun UnitConverterScreen(onOpenDrawer: () -> Unit) {
                 modifier = Modifier
                     .fillMaxSize()
                     .padding(innerPadding)
-                    .verticalScroll(rememberScrollState())
+                    .verticalScroll(detailScrollState)
                     .padding(16.dp),
                 verticalArrangement = Arrangement.spacedBy(14.dp)
             ) {
@@ -363,8 +368,8 @@ private fun MultiOutputUnitConverterContent(category: ConverterCategory) {
     val context = LocalContext.current
     val haptics = LocalHapticHelper.current
     val units = remember(category) { unitCatalog[category].orEmpty() }
-    var fromIndex by remember(category) { mutableIntStateOf(0) }
-    var inputText by remember { mutableStateOf("1") }
+    var fromIndex by rememberSaveable(category) { mutableIntStateOf(0) }
+    var inputText by rememberSaveable(category) { mutableStateOf("1") }
 
     val fromUnit = units.getOrElse(fromIndex) { units.first() }
     val inputValue = inputText.toDoubleOrNull()
@@ -482,8 +487,8 @@ private fun NumberBaseConverterContent() {
         Triple("OCT", "Octal (8)", 8),
         Triple("HEX", "Hexadecimal (16)", 16)
     )
-    var selectedBaseIdx by remember { mutableIntStateOf(0) }
-    var inputText by remember { mutableStateOf("255") }
+    var selectedBaseIdx by rememberSaveable { mutableIntStateOf(0) }
+    var inputText by rememberSaveable { mutableStateOf("255") }
 
     val radix = bases[selectedBaseIdx].third
     val parsedLong = remember(inputText, radix) {
@@ -641,9 +646,9 @@ private val worldZones = listOf(
 @Composable
 private fun TimeZoneConverterContent() {
     val haptics = LocalHapticHelper.current
-    var fromZoneIdx by remember { mutableIntStateOf(1) }
-    var toZoneIdx by remember { mutableIntStateOf(4) }
-    var offsetMinutes by remember { mutableFloatStateOf(0f) }
+    var fromZoneIdx by rememberSaveable { mutableIntStateOf(1) }
+    var toZoneIdx by rememberSaveable { mutableIntStateOf(4) }
+    var offsetMinutes by rememberSaveable { mutableFloatStateOf(0f) }
 
     val baseInstant = remember(offsetMinutes) {
         Instant.now().plusSeconds((offsetMinutes.roundToInt() * 60).toLong())
@@ -819,11 +824,11 @@ private fun ZonePickerDropdown(
 @Composable
 private fun BmiConverterContent() {
     val haptics = LocalHapticHelper.current
-    var metric by remember { mutableStateOf(true) }
-    var heightText by remember { mutableStateOf("") }
-    var weightText by remember { mutableStateOf("") }
-    var feetText by remember { mutableStateOf("") }
-    var inchesText by remember { mutableStateOf("") }
+    var metric by rememberSaveable { mutableStateOf(true) }
+    var heightText by rememberSaveable { mutableStateOf("") }
+    var weightText by rememberSaveable { mutableStateOf("") }
+    var feetText by rememberSaveable { mutableStateOf("") }
+    var inchesText by rememberSaveable { mutableStateOf("") }
 
     val heightMeters = remember(metric, heightText, feetText, inchesText) {
         if (metric) {
