@@ -33,7 +33,6 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.OpenInNew
 import androidx.compose.material.icons.filled.Menu
-import androidx.compose.material.icons.filled.NotificationsActive
 import androidx.compose.material.icons.filled.Timer
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -41,7 +40,6 @@ import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -221,11 +219,33 @@ fun ScreenTimeScreen(
                     }
                 },
                 actions = {
-                    IconButton(onClick = {
-                        haptics.tap()
-                        showLimitDialog = true
-                    }) {
-                        Icon(Icons.Default.NotificationsActive, contentDescription = "Daily Limit Settings")
+                    Row(
+                        modifier = Modifier
+                            .padding(end = 8.dp)
+                            .clip(RoundedCornerShape(50))
+                            .background(MaterialTheme.colorScheme.secondaryContainer)
+                            .clickable {
+                                haptics.tap()
+                                openNativeDigitalWellbeing(context)
+                            }
+                            .padding(horizontal = 10.dp, vertical = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        Text(
+                            text = "Wellbeing",
+                            style = MaterialTheme.typography.labelMedium,
+                            fontWeight = FontWeight.SemiBold,
+                            color = MaterialTheme.colorScheme.onSecondaryContainer,
+                            maxLines = 1,
+                            softWrap = false
+                        )
+                        Icon(
+                            imageVector = Icons.AutoMirrored.Filled.OpenInNew,
+                            contentDescription = "Open Digital Wellbeing",
+                            tint = MaterialTheme.colorScheme.onSecondaryContainer,
+                            modifier = Modifier.size(14.dp)
+                        )
                     }
                 }
             )
@@ -355,14 +375,15 @@ fun ScreenTimeScreen(
                                     else "${ScreenTimeRepository.formatDuration(limitMillis - data.todayTotalMillis)} remaining",
                                     style = MaterialTheme.typography.labelLarge
                                 )
-                                FilledTonalButton(onClick = {
-                                    haptics.tap()
-                                    openNativeDigitalWellbeing(context)
-                                }) {
-                                    Icon(Icons.AutoMirrored.Filled.OpenInNew, contentDescription = null, modifier = Modifier.size(16.dp))
-                                    Spacer(Modifier.width(6.dp))
-                                    Text("Digital Wellbeing")
-                                }
+                                Text(
+                                    text = "Adjust goal",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = MaterialTheme.colorScheme.primary,
+                                    modifier = Modifier.clickable {
+                                        haptics.tap()
+                                        showLimitDialog = true
+                                    }
+                                )
                             }
                         }
                     }
