@@ -323,11 +323,12 @@ object StorageRepository {
         }
     }
 
+    // Android Settings & file managers format storage in decimal SI (1000^3 -> 128 GB exact)
     fun formatBytes(bytes: Long): String {
         val b = bytes.coerceAtLeast(0L).toDouble()
-        val kb = 1024.0
-        val mb = kb * 1024.0
-        val gb = mb * 1024.0
+        val kb = 1000.0
+        val mb = kb * 1000.0
+        val gb = mb * 1000.0
         return when {
             b >= gb -> String.format(Locale.US, "%.2f GB", b / gb)
             b >= mb -> String.format(Locale.US, "%.1f MB", b / mb)

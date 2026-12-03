@@ -68,6 +68,8 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -123,7 +125,7 @@ fun StorageScreen(onOpenDrawer: () -> Unit) {
     var loading by remember { mutableStateOf(true) }
 
     var appSort by rememberSaveable { mutableStateOf(StorageAppSort.TOTAL) }
-    var userAppsOnly by rememberSaveable { mutableStateOf(true) }
+    var showAllApps by rememberSaveable { mutableStateOf(false) }
 
     DisposableEffect(lifecycleOwner) {
         val observer = LifecycleEventObserver { _, event ->
@@ -198,18 +200,18 @@ fun StorageScreen(onOpenDrawer: () -> Unit) {
             }
         } else {
             val data: StorageOverviewSummary = currentSummary
-            val topApps = remember(data.apps, appSort, userAppsOnly) {
-                data.apps
-                    .filter { !userAppsOnly || !it.isSystemApp }
-                    .sortedByDescending {
-                        when (appSort) {
-                            StorageAppSort.TOTAL -> it.totalBytes
-                            StorageAppSort.CACHE -> it.cacheBytes
-                        }
+            val sortedApps = remember(data.apps, appSort) {
+                data.apps.sortedByDescending {
+                    when (appSort) {
+                        StorageAppSort.TOTAL -> it.totalBytes
+                        StorageAppSort.CACHE -> it.cacheBytes
                     }
-                    .take(20)
+                }
             }
-            val maxAppBytes = topApps.maxOfOrNull {
+            val visibleApps = remember(sortedApps, showAllApps) {
+                if (showAllApps) sortedApps else sortedApps.take(10)
+            }
+            val maxAppBytes = sortedApps.maxOfOrNull {
                 when (appSort) {
                     StorageAppSort.TOTAL -> it.totalBytes
                     StorageAppSort.CACHE -> it.cacheBytes
@@ -224,7 +226,7 @@ fun StorageScreen(onOpenDrawer: () -> Unit) {
                 contentPadding = PaddingValues(horizontal = 16.dp, vertical = 10.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
-                // 1. Hero Internal Storage Card + Stacked Proportional Category Bar
+                // 1. Hero Internal Storage Card (clean single usage bar)
                 item(key = "hero_storage") {
                     val healthLabel = when {
                         data.usedPercent >= 92f -> "Critically Low"
@@ -263,7 +265,9 @@ fun StorageScreen(onOpenDrawer: () -> Unit) {
                                         text = "${data.usedPercent.roundToInt()}% • $healthLabel",
                                         style = MaterialTheme.typography.labelMedium,
                                         fontWeight = FontWeight.Bold,
-                                        color = healthColor
+                                        color = healthColor,
+                                        maxLines = 1,
+                                        softWrap = false
                                     )
                                 }
                             }
@@ -274,28 +278,11 @@ fun StorageScreen(onOpenDrawer: () -> Unit) {
                                 fontWeight = FontWeight.Bold
                             )
 
-                            // Multi-segment visual bar across categories
-                            Canvas(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .height(14.dp)
-                                    .clip(RoundedCornerShape(50))
-                                    .background(MaterialTheme.colorScheme.surfaceContainerLowest.copy(alpha = 0.7f))
-                            ) {
-                                val totalF = data.totalBytes.coerceAtLeast(1L).toFloat()
-                                var cursorX = 0f
-                                data.categories.forEach { cat ->
-                                    val segW = (cat.bytes.toFloat() / totalF) * size.width
-                                    if (segW > 0.5f) {
-                                        drawRect(
-                                            color = categoryColor(cat.id),
-                                            topLeft = Offset(cursorX, 0f),
-                                            size = Size(segW, size.height)
-                                        )
-                                        cursorX += segW
-                                    }
-                                }
-                            }
+                            LinearProgressIndicator(
+                                progress = { (data.usedPercent / 100f).coerceIn(0f, 1f) },
+                                color = healthColor,
+                                modifier = Modifier.fillMaxWidth()
+                            )
 
                             Row(
                                 modifier = Modifier.fillMaxWidth(),
@@ -360,8 +347,16 @@ fun StorageScreen(onOpenDrawer: () -> Unit) {
                     }
                 }
 
-                // 2. Category Breakdown Card
-                item(key = "categories_card") {
+                // 2. Single-View Pie / Donut Chart Card for Storage Breakdown
+                item(key = "categories_pie_card") {
+                    val slices = buildList {
+                        addAll(data.categories)
+                        if (data.freeBytes > 0L) {
+                            add(StorageCategorySlice("free", "Free Space", data.freeBytes, "Available internal storage"))
+                        }
+                    }
+                    val totalF = data.totalBytes.coerceAtLeast(1L).toFloat()
+
                     Card(
                         shape = RoundedCornerShape(20.dp),
                         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerHigh),
@@ -369,21 +364,67 @@ fun StorageScreen(onOpenDrawer: () -> Unit) {
                     ) {
                         Column(
                             modifier = Modifier.padding(16.dp),
-                            verticalArrangement = Arrangement.spacedBy(12.dp)
+                            verticalArrangement = Arrangement.spacedBy(14.dp)
                         ) {
                             Row(
                                 modifier = Modifier.fillMaxWidth(),
                                 horizontalArrangement = Arrangement.SpaceBetween,
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
-                                Text("Storage by Category", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                                Text("Storage Breakdown", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
                                 Icon(Icons.Default.Storage, contentDescription = null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(20.dp))
                             }
 
-                            data.categories.forEach { cat ->
-                                val pct = ((cat.bytes.toDouble() / data.totalBytes.toDouble()) * 100.0).coerceIn(0.0, 100.0)
-                                val color = categoryColor(cat.id)
-                                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                            Box(
+                                modifier = Modifier.fillMaxWidth(),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Box(modifier = Modifier.size(164.dp), contentAlignment = Alignment.Center) {
+                                    Canvas(modifier = Modifier.fillMaxSize()) {
+                                        val strokeW = 24.dp.toPx()
+                                        val diameter = size.minDimension - strokeW
+                                        val topLeft = Offset(strokeW / 2f, strokeW / 2f)
+                                        var startAngle = -90f
+                                        slices.forEach { slice ->
+                                            val sweep = (slice.bytes.toFloat() / totalF) * 360f
+                                            if (sweep > 0.6f) {
+                                                val sliceColor = if (slice.id == "free") {
+                                                    Color.Gray.copy(alpha = 0.22f)
+                                                } else {
+                                                    categoryColor(slice.id)
+                                                }
+                                                drawArc(
+                                                    color = sliceColor,
+                                                    startAngle = startAngle,
+                                                    sweepAngle = sweep,
+                                                    useCenter = false,
+                                                    topLeft = topLeft,
+                                                    size = Size(diameter, diameter),
+                                                    style = Stroke(width = strokeW, cap = StrokeCap.Butt)
+                                                )
+                                                startAngle += sweep
+                                            }
+                                        }
+                                    }
+                                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                                        Text(
+                                            text = "${data.usedPercent.roundToInt()}%",
+                                            style = MaterialTheme.typography.headlineSmall,
+                                            fontWeight = FontWeight.Bold
+                                        )
+                                        Text(
+                                            text = "Used",
+                                            style = MaterialTheme.typography.labelMedium,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                    }
+                                }
+                            }
+
+                            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                slices.forEach { cat ->
+                                    val pct = ((cat.bytes.toDouble() / data.totalBytes.toDouble()) * 100.0).coerceIn(0.0, 100.0)
+                                    val dotColor = if (cat.id == "free") Color.Gray.copy(alpha = 0.45f) else categoryColor(cat.id)
                                     Row(
                                         modifier = Modifier.fillMaxWidth(),
                                         horizontalArrangement = Arrangement.SpaceBetween,
@@ -391,10 +432,12 @@ fun StorageScreen(onOpenDrawer: () -> Unit) {
                                     ) {
                                         Row(
                                             verticalAlignment = Alignment.CenterVertically,
-                                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                            modifier = Modifier.weight(1f)
+                                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                            modifier = Modifier
+                                                .weight(1f)
+                                                .padding(end = 8.dp)
                                         ) {
-                                            Box(Modifier.size(10.dp).clip(CircleShape).background(color))
+                                            Box(Modifier.size(10.dp).clip(CircleShape).background(dotColor))
                                             Column {
                                                 Text(cat.label, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.SemiBold)
                                                 Text(cat.subtitle, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -405,7 +448,7 @@ fun StorageScreen(onOpenDrawer: () -> Unit) {
                                                 StorageRepository.formatBytes(cat.bytes),
                                                 style = MaterialTheme.typography.titleSmall,
                                                 fontWeight = FontWeight.Bold,
-                                                color = color
+                                                color = if (cat.id == "free") MaterialTheme.colorScheme.onSurfaceVariant else dotColor
                                             )
                                             Text(
                                                 String.format("%.1f%%", pct),
@@ -414,19 +457,14 @@ fun StorageScreen(onOpenDrawer: () -> Unit) {
                                             )
                                         }
                                     }
-                                    LinearProgressIndicator(
-                                        progress = { (pct / 100.0).toFloat().coerceIn(0f, 1f) },
-                                        color = color,
-                                        modifier = Modifier.fillMaxWidth()
-                                    )
                                 }
                             }
                         }
                     }
                 }
 
-                // 3. Largest Apps / Caches
-                if (data.usageAccessGranted && data.apps.isNotEmpty()) {
+                // 3. Top Storage Apps (Always All Apps, Largest 10 + Expand toggle)
+                if (data.usageAccessGranted && sortedApps.isNotEmpty()) {
                     item(key = "apps_header") {
                         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                             Row(
@@ -434,8 +472,13 @@ fun StorageScreen(onOpenDrawer: () -> Unit) {
                                 horizontalArrangement = Arrangement.SpaceBetween,
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
-                                Text("Top Storage Apps", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
-                                Text("Tap to clear cache / info", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                Text(
+                                    text = if (showAllApps) "All Storage Apps (${sortedApps.size})"
+                                    else "Top ${visibleApps.size} Storage Apps",
+                                    style = MaterialTheme.typography.titleMedium,
+                                    fontWeight = FontWeight.Bold
+                                )
+                                Text("Tap for App Info", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
                             }
                             Row(
                                 modifier = Modifier
@@ -453,19 +496,11 @@ fun StorageScreen(onOpenDrawer: () -> Unit) {
                                         label = { Text(sort.label) }
                                     )
                                 }
-                                FilterChip(
-                                    selected = userAppsOnly,
-                                    onClick = {
-                                        haptics.tap()
-                                        userAppsOnly = !userAppsOnly
-                                    },
-                                    label = { Text(if (userAppsOnly) "User Apps" else "All Apps") }
-                                )
                             }
                         }
                     }
 
-                    items(topApps, key = { it.packageName }) { app ->
+                    items(visibleApps, key = { it.packageName }) { app ->
                         val metricBytes = when (appSort) {
                             StorageAppSort.TOTAL -> app.totalBytes
                             StorageAppSort.CACHE -> app.cacheBytes
@@ -486,46 +521,102 @@ fun StorageScreen(onOpenDrawer: () -> Unit) {
                                     }
                                 }
                         ) {
-                            Row(
+                            Column(
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .padding(12.dp),
-                                verticalAlignment = Alignment.CenterVertically
+                                verticalArrangement = Arrangement.spacedBy(8.dp)
                             ) {
-                                AppIconImage(app.icon, cacheKey = app.packageName, modifier = Modifier.size(38.dp))
-                                Spacer(Modifier.width(12.dp))
-                                Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                                    Row(
-                                        modifier = Modifier.fillMaxWidth(),
-                                        horizontalArrangement = Arrangement.SpaceBetween
-                                    ) {
-                                        Text(
-                                            text = app.appName,
-                                            style = MaterialTheme.typography.titleMedium,
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis,
-                                            modifier = Modifier.weight(1f)
-                                        )
-                                        Text(
-                                            text = StorageRepository.formatBytes(metricBytes),
-                                            style = MaterialTheme.typography.titleMedium,
-                                            fontWeight = FontWeight.Bold,
-                                            color = if (appSort == StorageAppSort.CACHE) Color(0xFFFFA726) else MaterialTheme.colorScheme.primary
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    AppIconImage(app.icon, cacheKey = app.packageName, modifier = Modifier.size(38.dp))
+                                    Spacer(Modifier.width(12.dp))
+                                    Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                        Row(
+                                            modifier = Modifier.fillMaxWidth(),
+                                            horizontalArrangement = Arrangement.SpaceBetween
+                                        ) {
+                                            Text(
+                                                text = app.appName,
+                                                style = MaterialTheme.typography.titleMedium,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis,
+                                                modifier = Modifier
+                                                    .weight(1f)
+                                                    .padding(end = 8.dp)
+                                            )
+                                            Text(
+                                                text = StorageRepository.formatBytes(metricBytes),
+                                                style = MaterialTheme.typography.titleMedium,
+                                                fontWeight = FontWeight.Bold,
+                                                color = if (appSort == StorageAppSort.CACHE) Color(0xFFFFA726) else MaterialTheme.colorScheme.primary
+                                            )
+                                        }
+                                        LinearProgressIndicator(
+                                            progress = { (metricBytes.toFloat() / maxAppBytes.toFloat()).coerceIn(0f, 1f) },
+                                            color = if (appSort == StorageAppSort.CACHE) Color(0xFFFFA726) else MaterialTheme.colorScheme.primary,
+                                            modifier = Modifier.fillMaxWidth()
                                         )
                                     }
-                                    LinearProgressIndicator(
-                                        progress = { (metricBytes.toFloat() / maxAppBytes.toFloat()).coerceIn(0f, 1f) },
-                                        color = if (appSort == StorageAppSort.CACHE) Color(0xFFFFA726) else MaterialTheme.colorScheme.primary,
-                                        modifier = Modifier.fillMaxWidth()
-                                    )
-                                    Text(
-                                        text = "App: ${StorageRepository.formatBytes(app.appBytes)} • Data: ${StorageRepository.formatBytes(app.dataBytes)} • Cache: ${StorageRepository.formatBytes(app.cacheBytes)}",
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis
-                                    )
                                 }
+
+                                // 3-column clear display for App Size, Data Size & Cache Size
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clip(RoundedCornerShape(10.dp))
+                                        .background(MaterialTheme.colorScheme.surfaceContainerLow.copy(alpha = 0.7f))
+                                        .padding(horizontal = 10.dp, vertical = 6.dp),
+                                    horizontalArrangement = Arrangement.SpaceBetween
+                                ) {
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text("App", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                        Text(
+                                            StorageRepository.formatBytes(app.appBytes),
+                                            style = MaterialTheme.typography.labelMedium,
+                                            fontWeight = FontWeight.SemiBold,
+                                            maxLines = 1
+                                        )
+                                    }
+                                    Column(modifier = Modifier.weight(1f), horizontalAlignment = Alignment.CenterHorizontally) {
+                                        Text("Data", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                        Text(
+                                            StorageRepository.formatBytes(app.dataBytes),
+                                            style = MaterialTheme.typography.labelMedium,
+                                            fontWeight = FontWeight.SemiBold,
+                                            maxLines = 1
+                                        )
+                                    }
+                                    Column(modifier = Modifier.weight(1f), horizontalAlignment = Alignment.End) {
+                                        Text("Cache", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                        Text(
+                                            StorageRepository.formatBytes(app.cacheBytes),
+                                            style = MaterialTheme.typography.labelMedium,
+                                            fontWeight = FontWeight.SemiBold,
+                                            color = if (app.cacheBytes > 0L) Color(0xFFFFA726) else MaterialTheme.colorScheme.onSurface,
+                                            maxLines = 1
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    if (sortedApps.size > 10) {
+                        item(key = "expand_apps_btn") {
+                            FilledTonalButton(
+                                onClick = {
+                                    haptics.tap()
+                                    showAllApps = !showAllApps
+                                },
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Text(
+                                    if (showAllApps) "Show Top 10 Only"
+                                    else "Show All ${sortedApps.size} Apps (+${sortedApps.size - 10} more)"
+                                )
                             }
                         }
                     }

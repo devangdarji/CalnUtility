@@ -1,6 +1,7 @@
 package com.calnutility.app.features.stats
 
 import android.app.ActivityManager
+import android.app.usage.StorageStatsManager
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
@@ -15,7 +16,9 @@ import android.os.PowerManager
 import android.os.Process
 import android.os.StatFs
 import android.os.SystemClock
+import android.os.storage.StorageManager
 import android.view.WindowManager
+import com.calnutility.app.features.privacy.PermissionDashboardRepository
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.io.File
@@ -208,7 +211,14 @@ class SystemStatsSampler {
         val batPct = if (level >= 0) ((level * 100f) / scale).roundToInt().coerceIn(0, 100) else 0
         val tempTenths = batIntent?.getIntExtra(BatteryManager.EXTRA_TEMPERATURE, 0) ?: 0
         val batTempC = tempTenths / 10f
-        val voltageMv = batIntent?.getIntExtra(BatteryManager.EXTRA_VOLTAGE, 0) ?: 0
+        val rawVoltage = batIntent?.getIntExtra(BatteryManager.EXTRA_VOLTAGE, 0) ?: 0
+        // Some OEMs (e.g., Realme/Oppo) report EXTRA_VOLTAGE in Volts (e.g. 4) or deci-Volts instead of mV
+        val voltageMv = when {
+            rawVoltage in 1..15 -> rawVoltage * 1000
+            rawVoltage in 16..200 -> rawVoltage * 100
+            rawVoltage > 100_000 -> rawVoltage / 1000
+            else -> rawVoltage
+        }
 
         val statusInt = batIntent?.getIntExtra(BatteryManager.EXTRA_STATUS, BatteryManager.BATTERY_STATUS_UNKNOWN)
         val statusLabel = when (statusInt) {
@@ -261,8 +271,19 @@ class SystemStatsSampler {
 
         // 5. Internal Storage, Uptime & Display
         val statFs = StatFs(Environment.getDataDirectory().path)
-        val totalStorage = statFs.totalBytes.coerceAtLeast(1L)
-        val availStorage = statFs.availableBytes.coerceIn(0L, totalStorage)
+        var totalStorage = statFs.totalBytes.coerceAtLeast(1L)
+        var availStorage = statFs.availableBytes.coerceIn(0L, totalStorage)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && PermissionDashboardRepository.hasUsageAccess(context)) {
+            runCatching {
+                val statsMgr = context.getSystemService(Context.STORAGE_STATS_SERVICE) as StorageStatsManager
+                val sysTotal = statsMgr.getTotalBytes(StorageManager.UUID_DEFAULT)
+                val sysFree = statsMgr.getFreeBytes(StorageManager.UUID_DEFAULT)
+                if (sysTotal > 0L) {
+                    totalStorage = sysTotal
+                    availStorage = sysFree.coerceIn(0L, totalStorage)
+                }
+            }
+        }
         val usedStorage = (totalStorage - availStorage).coerceAtLeast(0L)
         val storagePct = (usedStorage.toDouble() / totalStorage.toDouble() * 100.0).toFloat().coerceIn(0f, 100f)
 
@@ -348,6 +369,20 @@ object StatsFormatters {
         val kb = 1024.0
         val mb = kb * 1024.0
         val gb = mb * 1024.0
+        return when {
+            b >= gb -> String.format(Locale.US, "%.2f GB", b / gb)
+            b >= mb -> String.format(Locale.US, "%.1f MB", b / mb)
+            b >= kb -> String.format(Locale.US, "%.0f KB", b / kb)
+            else -> "$bytes B"
+        }
+    }
+
+    /** Decimal SI (1000-based) formatting matching Android Settings -> Storage & file managers (e.g. 128 GB). */
+    fun formatStorageBytes(bytes: Long): String {
+        val b = bytes.coerceAtLeast(0L).toDouble()
+        val kb = 1000.0
+        val mb = kb * 1000.0
+        val gb = mb * 1000.0
         return when {
             b >= gb -> String.format(Locale.US, "%.2f GB", b / gb)
             b >= mb -> String.format(Locale.US, "%.1f MB", b / mb)

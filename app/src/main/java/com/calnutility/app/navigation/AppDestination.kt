@@ -35,8 +35,8 @@ enum class AppDestination(
 
     COMPASS_LEVEL("compass_level", "Compass & Level", "Rose & Spirit", Icons.Default.Explore, AppSection.UTILITIES),
     CALENDAR("calendar", "Calendar n Events", "Holidays & Notes", Icons.Default.CalendarMonth, AppSection.UTILITIES),
-    LINK_ROUTER("link_router", "Open Link With", "Share & Clean", Icons.Default.Link, AppSection.UTILITIES),
     STORAGE("storage", "Storage & Files", "Breakdown & Files", Icons.Default.FolderOpen, AppSection.UTILITIES),
+    LINK_ROUTER("link_router", "Open Link With", "Share & Clean", Icons.Default.Link, AppSection.UTILITIES),
 
     PERMISSIONS("permissions", "Privacy & Apps", "Perms & Info", Icons.Default.Security, AppSection.PRIVACY),
     SCREEN_TIME("screen_time", "Screen Time", "Usage & Limits", Icons.Default.Timer, AppSection.PRIVACY),

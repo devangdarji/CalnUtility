@@ -427,7 +427,14 @@ fun SystemStatsScreen(onOpenDrawer: () -> Unit) {
                             horizontalArrangement = Arrangement.SpaceBetween
                         ) {
                             StatPair("Thermal", stats.thermalStatusLabel)
-                            StatPair("Voltage", "${stats.batteryVoltageMv} mV")
+                            StatPair(
+                                "Voltage",
+                                if (stats.batteryVoltageMv > 0) {
+                                    String.format(Locale.US, "%.2f V", stats.batteryVoltageMv / 1000f)
+                                } else {
+                                    "—"
+                                }
+                            )
                             StatPair("Source", stats.plugSource)
                         }
                         Text(
@@ -450,9 +457,9 @@ fun SystemStatsScreen(onOpenDrawer: () -> Unit) {
                             modifier = Modifier.fillMaxWidth(),
                             horizontalArrangement = Arrangement.SpaceBetween
                         ) {
-                            StatPair("Used", StatsFormatters.formatBytes(stats.usedStorageBytes))
-                            StatPair("Free", StatsFormatters.formatBytes(stats.availStorageBytes))
-                            StatPair("Total", StatsFormatters.formatBytes(stats.totalStorageBytes))
+                            StatPair("Used", StatsFormatters.formatStorageBytes(stats.usedStorageBytes))
+                            StatPair("Free", StatsFormatters.formatStorageBytes(stats.availStorageBytes))
+                            StatPair("Total", StatsFormatters.formatStorageBytes(stats.totalStorageBytes))
                         }
                         LinearProgressIndicator(
                             progress = { (stats.storageUsedPercent / 100f).coerceIn(0f, 1f) },
@@ -516,11 +523,17 @@ fun SystemStatsScreen(onOpenDrawer: () -> Unit) {
                                         runCatching { context.startActivity(Intent(Settings.ACTION_SETTINGS)) }
                                     }
                                 },
-                                modifier = Modifier.weight(1f)
+                                modifier = Modifier.weight(1f),
+                                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp)
                             ) {
                                 Icon(Icons.Default.Info, contentDescription = null, modifier = Modifier.size(18.dp))
                                 Spacer(Modifier.width(6.dp))
-                                Text("System Info", maxLines = 1)
+                                Text(
+                                    "About Phone",
+                                    maxLines = 1,
+                                    softWrap = false,
+                                    overflow = TextOverflow.Ellipsis
+                                )
                             }
                             FilledTonalButton(
                                 onClick = {
@@ -539,11 +552,17 @@ fun SystemStatsScreen(onOpenDrawer: () -> Unit) {
                                         }
                                     }
                                 },
-                                modifier = Modifier.weight(1f)
+                                modifier = Modifier.weight(1f),
+                                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp)
                             ) {
                                 Icon(Icons.Default.DeveloperMode, contentDescription = null, modifier = Modifier.size(18.dp))
                                 Spacer(Modifier.width(6.dp))
-                                Text("Developer Opts", maxLines = 1)
+                                Text(
+                                    "Developer",
+                                    maxLines = 1,
+                                    softWrap = false,
+                                    overflow = TextOverflow.Ellipsis
+                                )
                             }
                         }
                     }
@@ -584,6 +603,9 @@ private fun SectionCard(
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Row(
+                    modifier = Modifier
+                        .weight(1f)
+                        .padding(end = 8.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
@@ -593,7 +615,13 @@ private fun SectionCard(
                         tint = MaterialTheme.colorScheme.primary,
                         modifier = Modifier.size(20.dp)
                     )
-                    Text(title, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                    Text(
+                        text = title,
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.Bold,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
                 }
                 Box(
                     modifier = Modifier
@@ -605,7 +633,9 @@ private fun SectionCard(
                         text = badge,
                         style = MaterialTheme.typography.labelMedium,
                         fontWeight = FontWeight.SemiBold,
-                        color = MaterialTheme.colorScheme.onPrimaryContainer
+                        color = MaterialTheme.colorScheme.onPrimaryContainer,
+                        maxLines = 1,
+                        softWrap = false
                     )
                 }
             }
