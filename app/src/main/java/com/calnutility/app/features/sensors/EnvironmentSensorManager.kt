@@ -5,6 +5,7 @@ import android.hardware.Sensor
 import android.hardware.SensorEvent
 import android.hardware.SensorEventListener
 import android.hardware.SensorManager
+import android.os.SystemClock
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.State
@@ -17,11 +18,11 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import kotlin.math.sqrt
 
 enum class SensorHubTab(val title: String) {
-    SOUND("Sound"),
-    LIGHT("Light"),
-    EMF("EMF"),
-    GPS("GPS"),
-    MOTION_ENV("Motion")
+    SOUND("Sound dB"),
+    LIGHT("Light (Lux)"),
+    EMF("EMF / Metal"),
+    GPS("GPS / GNSS"),
+    MOTION_ENV("Motion & Env")
 }
 
 data class SensorHardwareMeta(
@@ -139,109 +140,164 @@ fun rememberEnvironmentSensorState(
         onDispose {}
     }
 
-    DisposableEffect(context, lifecycleOwner, activeTab, isLive) {
+    DisposableEffect(context, lifecycleOwner, activeTab, isLive, resetTrigger) {
         if (!isLive || activeTab == SensorHubTab.SOUND || activeTab == SensorHubTab.GPS) {
             return@DisposableEffect onDispose {}
         }
 
         val sm = context.getSystemService(Context.SENSOR_SERVICE) as SensorManager
         var isRegistered = false
-        var luxSum = 0.0
-        var luxSamples = 0
+        var lastEmitMs = 0L
+
+        var luxLatest = state.value.lux
+        var luxMin = state.value.minLux
+        var luxMax = state.value.maxLux
+        var luxSum = (state.value.avgLux ?: 0f).toDouble() * state.value.luxHistory.size
+        var luxSamples = if (state.value.avgLux != null) state.value.luxHistory.size else 0
         val luxHist = ArrayDeque<Float>(40)
         state.value.luxHistory.takeLast(40).forEach { luxHist.addLast(it) }
 
+        var magX = state.value.magX
+        var magY = state.value.magY
+        var magZ = state.value.magZ
+        var magTotal = state.value.magTotalUt
+        var magMin = state.value.minMagUt
+        var magMax = state.value.maxMagUt
         val magHist = ArrayDeque<Float>(40)
         state.value.magHistory.takeLast(40).forEach { magHist.addLast(it) }
 
-        val listener = object : SensorEventListener {
-            override fun onSensorChanged(event: SensorEvent) {
-                when (event.sensor.type) {
-                    Sensor.TYPE_LIGHT -> {
-                        val v = event.values[0].coerceAtLeast(0f)
-                        luxSum += v
-                        luxSamples += 1
+        var accelX = state.value.accelX
+        var accelY = state.value.accelY
+        var accelZ = state.value.accelZ
+        var accelTotal = state.value.accelTotalMs2
+        var accelPeakG = state.value.accelPeakG
+
+        var gyroX = state.value.gyroX
+        var gyroY = state.value.gyroY
+        var gyroZ = state.value.gyroZ
+
+        var linX = state.value.linX
+        var linY = state.value.linY
+        var linZ = state.value.linZ
+
+        var proxCm = state.value.proximityCm
+        var proxNear = state.value.isProximityNear
+
+        var pressHpa = state.value.pressureHpa
+        var baroAltM = state.value.baroAltitudeM
+        var steps = state.value.stepsSinceBoot
+
+        fun flushUiState() {
+            when (activeTab) {
+                SensorHubTab.LIGHT -> {
+                    if (luxSamples > 0) {
                         if (luxHist.size >= 40) luxHist.removeFirst()
-                        luxHist.addLast(v)
-                        val curMin = state.value.minLux
-                        val curMax = state.value.maxLux
+                        luxHist.addLast(luxLatest)
                         state.value = state.value.copy(
-                            lux = v,
-                            minLux = if (curMin == null) v else minOf(curMin, v),
-                            maxLux = if (curMax == null) v else maxOf(curMax, v),
+                            lux = luxLatest,
+                            minLux = luxMin,
+                            maxLux = luxMax,
                             avgLux = (luxSum / luxSamples).toFloat(),
                             luxHistory = luxHist.toList()
                         )
                     }
-                    Sensor.TYPE_MAGNETIC_FIELD -> {
-                        val x = event.values[0]
-                        val y = event.values[1]
-                        val z = event.values[2]
-                        val total = sqrt(x * x + y * y + z * z)
+                }
+                SensorHubTab.EMF -> {
+                    if (magMin != null) {
                         if (magHist.size >= 40) magHist.removeFirst()
-                        magHist.addLast(total)
-                        val curMin = state.value.minMagUt
-                        val curMax = state.value.maxMagUt
+                        magHist.addLast(magTotal)
                         state.value = state.value.copy(
-                            magX = x,
-                            magY = y,
-                            magZ = z,
-                            magTotalUt = total,
-                            minMagUt = if (curMin == null) total else minOf(curMin, total),
-                            maxMagUt = if (curMax == null) total else maxOf(curMax, total),
+                            magX = magX,
+                            magY = magY,
+                            magZ = magZ,
+                            magTotalUt = magTotal,
+                            minMagUt = magMin,
+                            maxMagUt = magMax,
                             magHistory = magHist.toList()
                         )
                     }
+                }
+                SensorHubTab.MOTION_ENV -> {
+                    state.value = state.value.copy(
+                        accelX = accelX,
+                        accelY = accelY,
+                        accelZ = accelZ,
+                        accelTotalMs2 = accelTotal,
+                        accelPeakG = accelPeakG,
+                        gyroX = gyroX,
+                        gyroY = gyroY,
+                        gyroZ = gyroZ,
+                        linX = linX,
+                        linY = linY,
+                        linZ = linZ,
+                        proximityCm = proxCm,
+                        isProximityNear = proxNear,
+                        pressureHpa = pressHpa,
+                        baroAltitudeM = baroAltM,
+                        stepsSinceBoot = steps
+                    )
+                }
+                else -> {}
+            }
+        }
+
+        val listener = object : SensorEventListener {
+            override fun onSensorChanged(event: SensorEvent) {
+                var forceImmediate = false
+                when (event.sensor.type) {
+                    Sensor.TYPE_LIGHT -> {
+                        val v = event.values[0].coerceAtLeast(0f)
+                        luxLatest = v
+                        luxSum += v
+                        luxSamples += 1
+                        luxMin = luxMin?.let { minOf(it, v) } ?: v
+                        luxMax = luxMax?.let { maxOf(it, v) } ?: v
+                    }
+                    Sensor.TYPE_MAGNETIC_FIELD -> {
+                        magX = event.values[0]
+                        magY = event.values[1]
+                        magZ = event.values[2]
+                        magTotal = sqrt(magX * magX + magY * magY + magZ * magZ)
+                        magMin = magMin?.let { minOf(it, magTotal) } ?: magTotal
+                        magMax = magMax?.let { maxOf(it, magTotal) } ?: magTotal
+                    }
                     Sensor.TYPE_ACCELEROMETER -> {
-                        val x = event.values[0]
-                        val y = event.values[1]
-                        val z = event.values[2]
-                        val mag = sqrt(x * x + y * y + z * z)
-                        val g = mag / SensorManager.STANDARD_GRAVITY
-                        state.value = state.value.copy(
-                            accelX = x,
-                            accelY = y,
-                            accelZ = z,
-                            accelTotalMs2 = mag,
-                            accelPeakG = maxOf(state.value.accelPeakG, g)
-                        )
+                        accelX = event.values[0]
+                        accelY = event.values[1]
+                        accelZ = event.values[2]
+                        accelTotal = sqrt(accelX * accelX + accelY * accelY + accelZ * accelZ)
+                        accelPeakG = maxOf(accelPeakG, accelTotal / SensorManager.STANDARD_GRAVITY)
                     }
                     Sensor.TYPE_GYROSCOPE -> {
-                        state.value = state.value.copy(
-                            gyroX = event.values[0],
-                            gyroY = event.values[1],
-                            gyroZ = event.values[2]
-                        )
+                        gyroX = event.values[0]
+                        gyroY = event.values[1]
+                        gyroZ = event.values[2]
                     }
                     Sensor.TYPE_LINEAR_ACCELERATION -> {
-                        state.value = state.value.copy(
-                            linX = event.values[0],
-                            linY = event.values[1],
-                            linZ = event.values[2]
-                        )
+                        linX = event.values[0]
+                        linY = event.values[1]
+                        linZ = event.values[2]
                     }
                     Sensor.TYPE_PROXIMITY -> {
-                        val cm = event.values[0]
+                        val prevNear = proxNear
+                        proxCm = event.values[0]
                         val maxR = state.value.proximityMeta.maxRange
-                        val near = cm < minOf(maxR, 5f)
-                        state.value = state.value.copy(
-                            proximityCm = cm,
-                            isProximityNear = near
-                        )
+                        proxNear = proxCm < minOf(maxR, 5f)
+                        if (proxNear != prevNear) forceImmediate = true
                     }
                     Sensor.TYPE_PRESSURE -> {
-                        val hpa = event.values[0]
-                        val alt = SensorManager.getAltitude(SensorManager.PRESSURE_STANDARD_ATMOSPHERE, hpa)
-                        state.value = state.value.copy(
-                            pressureHpa = hpa,
-                            baroAltitudeM = alt
-                        )
+                        pressHpa = event.values[0]
+                        baroAltM = SensorManager.getAltitude(SensorManager.PRESSURE_STANDARD_ATMOSPHERE, pressHpa)
                     }
                     Sensor.TYPE_STEP_COUNTER -> {
-                        state.value = state.value.copy(
-                            stepsSinceBoot = event.values[0].toLong()
-                        )
+                        steps = event.values[0].toLong()
                     }
+                }
+
+                val nowMs = SystemClock.elapsedRealtime()
+                if (lastEmitMs == 0L || forceImmediate || (nowMs - lastEmitMs) >= 1000L) {
+                    lastEmitMs = nowMs
+                    flushUiState()
                 }
             }
 
@@ -254,6 +310,7 @@ fun rememberEnvironmentSensorState(
 
         fun registerForTab() {
             if (isRegistered) return
+            lastEmitMs = 0L
             val targetTypes = when (activeTab) {
                 SensorHubTab.LIGHT -> intArrayOf(Sensor.TYPE_LIGHT)
                 SensorHubTab.EMF -> intArrayOf(Sensor.TYPE_MAGNETIC_FIELD)
@@ -269,7 +326,7 @@ fun rememberEnvironmentSensorState(
             }
             targetTypes.forEach { type ->
                 sm.getDefaultSensor(type)?.let { sensor ->
-                    sm.registerListener(listener, sensor, SensorManager.SENSOR_DELAY_UI)
+                    sm.registerListener(listener, sensor, SensorManager.SENSOR_DELAY_NORMAL)
                 }
             }
             isRegistered = true

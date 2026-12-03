@@ -8,6 +8,7 @@ import android.media.AudioManager
 import android.media.AudioRecord
 import android.media.MediaRecorder
 import android.os.Build
+import android.os.SystemClock
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.State
@@ -163,7 +164,7 @@ fun rememberSoundMeterState(
         onDispose {}
     }
 
-    DisposableEffect(context, lifecycleOwner, active, enabled, calibrationOffsetDb) {
+    DisposableEffect(context, lifecycleOwner, active, enabled, calibrationOffsetDb, resetTrigger) {
         val granted = hasAudioPermission(context)
         if (!active || !enabled || !granted) {
             state.value = state.value.copy(
@@ -259,8 +260,12 @@ fun rememberSoundMeterState(
                 var sumVal = (state.value.avgDba ?: 0f) * hist.size.toFloat()
                 var sampleCount = if (state.value.avgDba != null) hist.size else 0
 
-                // FAST time-weighting constant (125 ms)
+                // FAST time-weighting constant (125 ms) for peak tracking + 1s UI/graph cadence
                 var smoothedSqNorm = -1.0
+                var lastUiEmitMs = 0L
+                var winRawPowerSum = 0.0
+                var winWeightedPowerSum = 0.0
+                var winFrames = 0
 
                 try {
                     recorder.startRecording()
@@ -294,9 +299,7 @@ fun rememberSoundMeterState(
                             weightedSqSum += w * w
                         }
 
-                        val rawRms = kotlin.math.sqrt((rawSqSum / read).coerceAtLeast(1e-12))
-                        val rawDbfs = (20.0 * log10(rawRms)).toFloat().coerceIn(-96f, 0f)
-
+                        val rawMeanSq = (rawSqSum / read).coerceAtLeast(1e-12)
                         val framePower = (weightedSqSum / read).coerceAtLeast(1e-12)
                         val dtSec = read.toDouble() / sampleRate.toDouble()
                         val alpha = 1.0 - kotlin.math.exp(-dtSec / 0.125)
@@ -306,30 +309,48 @@ fun rememberSoundMeterState(
                             smoothedSqNorm + alpha * (framePower - smoothedSqNorm)
                         }
 
-                        val aDbfs = 10.0 * log10(smoothedSqNorm.coerceAtLeast(1e-12))
-                        val dbA = (aDbfs.toFloat() + DEFAULT_MIC_SPL_REF_DB + calibrationOffsetDb)
-                            .coerceIn(15f, 130f)
+                        val fastDbA = (10.0 * log10(smoothedSqNorm.coerceAtLeast(1e-12)).toFloat() +
+                            DEFAULT_MIC_SPL_REF_DB + calibrationOffsetDb).coerceIn(15f, 130f)
 
-                        minVal = minVal?.let { minOf(it, dbA) } ?: dbA
-                        maxVal = maxVal?.let { maxOf(it, dbA) } ?: dbA
-                        sumVal += dbA
-                        sampleCount += 1
+                        minVal = minVal?.let { minOf(it, fastDbA) } ?: fastDbA
+                        maxVal = maxVal?.let { maxOf(it, fastDbA) } ?: fastDbA
 
-                        if (hist.size >= 40) hist.removeFirst()
-                        hist.addLast(dbA)
+                        winRawPowerSum += rawMeanSq
+                        winWeightedPowerSum += framePower
+                        winFrames += 1
 
-                        val nextSnapshot = state.value.copy(
-                            isListening = true,
-                            currentDba = dbA,
-                            rawDbfs = rawDbfs,
-                            minDba = minVal,
-                            maxDba = maxVal,
-                            avgDba = (sumVal / sampleCount.coerceAtLeast(1)),
-                            history = hist.toList(),
-                            errorMessage = null
-                        )
-                        withContext(Dispatchers.Main) {
-                            state.value = nextSnapshot
+                        val nowMs = SystemClock.elapsedRealtime()
+                        if (lastUiEmitMs == 0L || (nowMs - lastUiEmitMs) >= 1000L) {
+                            lastUiEmitMs = nowMs
+                            val winRawRms = kotlin.math.sqrt((winRawPowerSum / winFrames).coerceAtLeast(1e-12))
+                            val rawDbfs = (20.0 * log10(winRawRms)).toFloat().coerceIn(-96f, 0f)
+                            val winLeqDbfs = 10.0 * log10((winWeightedPowerSum / winFrames).coerceAtLeast(1e-12))
+                            val leqDbA = (winLeqDbfs.toFloat() + DEFAULT_MIC_SPL_REF_DB + calibrationOffsetDb)
+                                .coerceIn(15f, 130f)
+
+                            winRawPowerSum = 0.0
+                            winWeightedPowerSum = 0.0
+                            winFrames = 0
+
+                            sumVal += leqDbA
+                            sampleCount += 1
+
+                            if (hist.size >= 40) hist.removeFirst()
+                            hist.addLast(leqDbA)
+
+                            val nextSnapshot = state.value.copy(
+                                isListening = true,
+                                currentDba = leqDbA,
+                                rawDbfs = rawDbfs,
+                                minDba = minVal,
+                                maxDba = maxVal,
+                                avgDba = (sumVal / sampleCount.coerceAtLeast(1)),
+                                history = hist.toList(),
+                                errorMessage = null
+                            )
+                            withContext(Dispatchers.Main) {
+                                state.value = nextSnapshot
+                            }
                         }
                     }
                 } catch (e: CancellationException) {

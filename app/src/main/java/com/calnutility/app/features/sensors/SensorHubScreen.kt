@@ -55,7 +55,7 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.PrimaryTabRow
+import androidx.compose.material3.PrimaryScrollableTabRow
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Slider
 import androidx.compose.material3.Switch
@@ -180,7 +180,7 @@ fun SensorHubScreen(
                             overflow = TextOverflow.Ellipsis
                         )
                         Text(
-                            text = if (isLive) "Active tab only • zero idle drain" else "Paused • sensor listeners off",
+                            text = if (isLive) "Live 1s • Active tab only" else "Paused • sensor listeners off",
                             style = MaterialTheme.typography.labelSmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                             maxLines = 1,
@@ -213,7 +213,10 @@ fun SensorHubScreen(
                 .fillMaxSize()
                 .padding(padding)
         ) {
-            PrimaryTabRow(selectedTabIndex = selectedTabIndex) {
+            PrimaryScrollableTabRow(
+                selectedTabIndex = selectedTabIndex,
+                edgePadding = 12.dp
+            ) {
                 SensorHubTab.entries.forEachIndexed { idx, tab ->
                     Tab(
                         selected = selectedTabIndex == idx,
@@ -225,8 +228,7 @@ fun SensorHubScreen(
                             Text(
                                 text = tab.title,
                                 maxLines = 1,
-                                softWrap = false,
-                                overflow = TextOverflow.Ellipsis
+                                softWrap = false
                             )
                         }
                     )

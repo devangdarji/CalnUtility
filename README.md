@@ -1,6 +1,6 @@
 # CalnUtility
 
-An all-in-one, offline-first Android utility suite built with **Kotlin**, **Jetpack Compose**, and **Material 3** — combining an expression-editable scientific calculator, multi-output converter, step-by-step date & age calculator, precision compass & 2-axis leveler, festival & reminder calendar, smart link router, permission auditor, and screen-time tracker into a single lightweight app.
+An all-in-one, offline-first Android utility suite built with **Kotlin**, **Jetpack Compose**, and **Material 3** — combining an expression-editable scientific calculator, multi-output converter, date & age calculator, precision compass & 2-axis leveler, sensor & GNSS hub, festival & reminder calendar, storage breakdown & file manager shortcuts, smart link router, permission auditor, screen-time tracker, data-usage analyzer, and live system monitor into a single lightweight app.
 
 [![Android CI](https://github.com/devangdarji/CalnUtility/actions/workflows/android-build.yml/badge.svg)](https://github.com/devangdarji/CalnUtility/actions/workflows/android-build.yml)
 [![Release APK](https://github.com/devangdarji/CalnUtility/actions/workflows/release.yml/badge.svg)](https://github.com/devangdarji/CalnUtility/actions/workflows/release.yml)
@@ -29,37 +29,45 @@ An all-in-one, offline-first Android utility suite built with **Kotlin**, **Jetp
 - **Fixed-Pointer Rotating Dial Compass**: Rotating circular rose under a fixed center alignment crosshair, magnetic sensor tilt compensation, heading readout, directional sector green glow, haptic detents, and synthetic watch-click audio feedback on alignment.
 - **Dual-Mode Spirit Level**: Separate **Horizontal Edge** (`—`) and **Vertical Plumb** (`|`) alignment modes alongside simultaneous `Vertical (Y)` and `Horizontal (X)` degree readouts, flat surface bubble gauge, and `Calibrate 0°` / `True 0°` controls.
 
-### 5. Calendar n Events (Festivals, Notes & Reminders)
-- **Swipeable Month Pager (2025–2030)**: Built-in calendar dataset of Hindu, Indian national, and World observances (`assets/festivals_2025_2030.json`) displayed chronologically from day 1 to end of month (`dd-MM-yyyy`).
-- **Inline Month Filters & Date Highlighting**: Switch between **All**, **Festivals**, and **Remember** counts for the active month; tapping any day highlights matching items right in the month list while pinned items stay at the top.
-- **Notes, Events & Recurring Alerts**: Create pinned notes or recurring reminders (`One-time`, `Daily`, `Weekly`, `Monthly`, `Yearly`) with scheduled `AlarmManager` notifications (day-before reminders + custom time banner/ringtone).
+### 5. Sensor Hub (`dB`, `Lux`, `EMF`, `GPS/GNSS` & `Motion`)
+- **Zero-Idle-Drain Tab Architecture**: Only registers listeners or audio capture for the active scrollable tab while visible in the foreground, updating numeric readouts & sparkline trends smoothly at **1s** intervals.
+- **Sound / Decibel Meter (`dBA`)**: Live RAM-only PCM capture (`AudioRecord`, preferring `UNPROCESSED`/`VOICE_RECOGNITION` sources), 6-stage **IEC 61672-1 A-weighting**, arc gauge, `Min / Avg / Peak`, 40-second history graph, and `-20` to `+20 dB` mic calibration slider.
+- **Light / Illuminance Meter (`lx` & `fc`)**: Real-time `TYPE_LIGHT` reading, environment guide, history chart, and sensor hardware metadata.
+- **EMF & Metal Detector (`µT`)**: 3-axis geomagnetic flux density (`X / Y / Z` & `|B|`), **Zero / Tare Baseline** for relative metal/EMF spike (`Δ µT`) detection, optional haptic threshold pulse, and history trend.
+- **GPS / GNSS Receiver & Skyplot**: Native AOSP `LocationManager` + `GnssStatus` monitor showing used/in-view satellites, `C/N₀ (dB-Hz)`, constellation pills (`GPS`, `GLONASS`, `Galileo`, `BeiDou`, `QZSS`, `NavIC`, `SBAS`), L1/L5 band indicators, **Polar Skyplot**, `TTFF`, speed, altitude, accuracy, and copyable coordinates.
+- **Motion & Environment**: Hardware-checked cards for **Accelerometer** (`m/s²` & `G`), **Gyroscope** (`rad/s` & `°/s`), **Linear Acceleration**, **Proximity**, **Barometer**, and **Step Counter** (clearly marking sensors absent on device hardware).
 
-### 6. Open Link With (Smart Link Router)
+### 6. Calendar n Events (Festivals, Notes & Reminders)
+- **Swipeable Month Pager (2025–2030)**: Built-in calendar dataset of Hindu, Indian national, and World observances (`assets/festivals_2025_2030.json`) displayed chronologically (`dd-MM-yyyy`).
+- **Inline Month Filters & Date Highlighting**: Switch between **All**, **Festivals**, and **Remember** counts for the active month; tapping any day highlights matching items right in the month list while pinned items stay at the top.
+- **Notes, Events & Recurring Alerts**: Create pinned notes or recurring reminders (`One-time`, `Daily`, `Weekly`, `Monthly`, `Yearly`) with scheduled `AlarmManager` notifications.
+
+### 7. Storage & Native File Manager Shortcuts
+- **Decimal SI Parity & Donut Breakdown**: Uses `StorageStatsManager` with SI (`1000³`) units matching Android Settings & file managers, visualized with a single hero usage bar and **Storage Breakdown Donut Chart** across **Apps & Data**, **App Cache**, **Videos**, **Photos & Images**, **Audio & Music**, **Docs / Downloads / `Android/data`**, and **Android OS & System**.
+- **Top 10 Storage & Cache Apps**: Displays the top 10 largest apps (with an expand toggle for all apps) and a clear 3-column `App | Data | Cache` strip per app, sorting by Total Size or Largest Cache, with tap-to-open **App Info**.
+- **Native AOSP & OEM File Shortcuts**: Header `Files ↗` pill and bottom shortcuts to launch Android's native AOSP `DocumentsUI` file manager (with `Android/data` & OBB access), detected OEM file managers (ColorOS / OxygenOS / Xiaomi / Samsung / Files by Google), and OS Storage Settings.
+
+### 8. Open Link With (Smart Link Router)
 - **Android App Chooser Integration**: Intercepts `http` / `https` links (optional) to preview the target URL, strip tracking query parameters (`utm_*`, `fbclid`, `gclid`, `igshid`, etc.), and route cleanly to any installed browser or target app.
 - **In-App Router & History**: Paste or edit any URL directly inside the app and view recently routed links.
 
-### 7. Privacy & App Permission Dashboard
-- **User / System / All Filter**: Filter installed apps by **User**, **System**, or **All**, search by name/package, and multi-filter by sensitive runtime permissions (Camera, Microphone, Location, Contacts, Storage, Notifications, Usage Stats, etc.).
-- **Full-Screen App Inspector**: View granted vs. requested permissions, plain-English explanations of what each permission grants, install/update timestamps, and one-tap jump to Android App Info.
+### 9. Privacy & App Permission Dashboard
+- **User / System / All Filter**: Filter installed apps by **User**, **System**, or **All**, search by name/package, and multi-filter by sensitive runtime permissions.
+- **Full-Screen App Inspector**: View granted vs. requested permissions, plain-English explanations, install/update timestamps, APK/data/cache breakdown, and one-tap jump to Android App Info.
 
-### 8. Screen Time & Wellbeing
-- **UsageStats Analytics**: Track daily app usage time, launch/unlock summary, **Pie Chart** top-app breakdown, and **7-Day History Bar Chart** using `UsageStatsManager`.
-- **Daily Budget Alerts & Wellbeing Shortcut**: Configure daily usage thresholds monitored periodically by `WorkManager`, plus quick access to system Usage Access settings and Digital Wellbeing.
+### 10. Screen Time & Wellbeing
+- **UsageStats Analytics**: Track daily app usage time, unlock summary, **Pie Chart** top-app breakdown, and **7-Day History Bar Chart** using `UsageStatsManager`.
+- **Daily Budget Alerts & Wellbeing Shortcut**: Configure daily usage thresholds monitored periodically by `WorkManager`, plus quick header shortcut to Digital Wellbeing.
 
-### 9. Data Usage & Network Insights
-- **This Month, Last Month, 7 Days & Today**: Uses Android's `NetworkStatsManager` for accurate combined and split **Mobile Data vs. Wi-Fi** consumption (`Download ↓` / `Upload ↑`, Foreground vs. Background split, Daily Average, Peak Day, and Month-End Projection).
-- **Stacked Daily Trend & App Share Graphs**: Daily Mobile + Wi-Fi stacked bar chart, top apps donut share chart, custom monthly mobile plan quota tracker, app-wise drill-down dialog, and shortcut to Android's native Data Usage meter.
+### 11. Data Usage & Network Insights
+- **This Month, Last Month, 7 Days & Today**: Uses `NetworkStatsManager` for accurate combined and split **Mobile Data vs. Wi-Fi** consumption (`Download ↓` / `Upload ↑`, Foreground vs. Background split, Daily Average, Peak Day, and Month-End Projection).
+- **Stacked Daily Trend & App Share Graphs**: Daily Mobile + Wi-Fi interactive bar chart, top apps donut share chart, custom monthly mobile plan quota tracker, app-wise drill-down dialog, and header shortcut to Android's native Data Usage meter.
 
-### 10. Live System Stats & Resource Monitor
-- **Zero-Background Foreground Polling**: Samples live system metrics only while actively viewed (configurable `1s / 2s / 5s` or Pause), with 0% background battery drain.
-- **Vital Telemetry + Rolling Sparkline Graphs**: Live **Memory (RAM)**, **Download / Upload Network Speed & Wi-Fi/Cellular link details**, **Per-Core CPU Clock Frequencies** (when permitted by device kernel/SELinux), **Battery Temp / Current / Watts / Thermal Status**, **Internal Storage**, **System Uptime / Deep Sleep**, and **Display Refresh Rate**.
+### 12. Live System Stats & Resource Monitor
+- **Foreground-Only Live Polling**: Samples live system metrics only while actively viewed (configurable `1s / 2s / 5s` or Pause), with 0% background battery drain.
+- **Vital Telemetry + Sparklines**: Live **Memory (RAM)**, **Download / Upload Network Speed & Wi-Fi/Cellular link details**, **Per-Core CPU Clock Frequencies**, **Battery Temp / Current / Normalized Voltage / Power (W) / Thermal Status**, **SI Internal Storage**, **System Uptime / Deep Sleep**, **Display Refresh Rate**, plus **About Phone** & **Developer** shortcuts.
 
-### 11. Storage & Native File Manager Shortcuts
-- **Category Breakdown & Visual Bar**: Splits used storage across **Apps & Data**, **Clearable App Cache**, **Videos**, **Photos & Images**, **Audio & Music**, **Docs / Downloads / `Android/data`**, and **Android OS & System**, plus file-system block size and health badge.
-- **Top Storage & Cache Hogs**: Lists highest-consuming apps and caches with tap-to-open **App Info**.
-- **Native AOSP & OEM File Shortcuts**: Compact header `Files ↗` pill and bottom shortcuts to launch Android's native AOSP `DocumentsUI` file manager (with `Android/data` & OBB access), detected OEM file managers (ColorOS / OxygenOS / Xiaomi / Samsung / Files by Google), and OS Storage Settings.
-
-### 12. Themes & Personalization
+### 13. Themes & Personalization
 - **Light, Dark, AMOLED Black & System Theme Modes**
 - **6 Curated Accent Palettes** + Android 12+ Material You Dynamic Color toggle
 - Global Haptic Feedback, Sensor Alignment Sound, Keep Screen On (Sensors), Calculator Button Shape, Settings & Notes JSON Backup/Restore, and About App card.
@@ -96,10 +104,10 @@ calnutility/
 │       │   │   │   ├── linkrouter/{LinkRouterActivity,LinkRouterScreen,LinkUrlHelper}.kt
 │       │   │   │   ├── privacy/{PermissionDashboardRepository,PermissionDashboardScreen}.kt
 │       │   │   │   ├── screentime/{ScreenTimeMonitorWorker,ScreenTimeRepository,ScreenTimeScreen}.kt
-│       │   │   │   ├── sensors/{CompassAndLevelScreen,OrientationSensorManager}.kt
+│       │   │   │   ├── sensors/{CompassAndLevelScreen,EnvironmentSensorManager,GnssMonitorManager,OrientationSensorManager,SensorHubScreen,SoundMeterManager}.kt
 │       │   │   │   ├── settings/SettingsScreen.kt
 │       │   │   │   ├── stats/{SystemStatsRepository,SystemStatsScreen}.kt
-│   │   │   │   │   └── storage/{StorageRepository,StorageScreen}.kt
+│       │   │   │   └── storage/{StorageRepository,StorageScreen}.kt
 │       │   │   └── navigation/AppDestination.kt
 │       │   └── res/
 │       └── test/java/com/calnutility/app/ExpressionEvaluatorTest.kt
@@ -114,7 +122,7 @@ calnutility/
 
 - **Language & UI**: Kotlin `2.0.21`, Jetpack Compose (BOM `2024.12.01`), Material 3, Navigation Compose
 - **Persistence & Async**: Jetpack DataStore Preferences, Kotlinx Serialization JSON, Kotlin Coroutines, WorkManager
-- **Platform APIs**: `SensorManager` (Rotation Vector / Accelerometer + Magnetometer), `UsageStatsManager`, `AlarmManager`, `PackageManager`, `AudioTrack`
+- **Platform APIs**: `SensorManager` (Rotation Vector, Light, Magnetometer, Accel, Gyro, Proximity, Pressure, Step Counter), `AudioRecord` + `AudioTrack`, `LocationManager` + `GnssStatus`, `UsageStatsManager`, `NetworkStatsManager`, `StorageStatsManager`, `AlarmManager`, `PackageManager`
 
 ---
 
@@ -124,12 +132,15 @@ CalnUtility operates **100% offline** with **zero analytics, ads, or network tel
 
 | Permission | Purpose |
 | :--- | :--- |
-| `PACKAGE_USAGE_STATS` | Optional user-granted permission for the Screen Time dashboard and usage alerts |
-| `QUERY_ALL_PACKAGES` | Lists installed apps in the Privacy & Permissions Auditor and Link Router chooser |
+| `PACKAGE_USAGE_STATS` | Optional user-granted permission for Screen Time, Data Usage, Storage, and App Stats |
+| `QUERY_ALL_PACKAGES` | Lists installed apps in Privacy & Permissions, Storage, Data Usage, and Link Router |
+| `RECORD_AUDIO` | Optional runtime permission used strictly in RAM while the Sensor Hub Sound dB tab is active |
+| `ACCESS_FINE_LOCATION` / `COARSE` | Optional runtime permission used only while the Sensor Hub GPS/GNSS tab is open |
+| `ACCESS_NETWORK_STATE` | Reads active Wi-Fi/Cellular transport type & link info in Data Usage and System Stats |
 | `POST_NOTIFICATIONS` | Delivers user-scheduled Remember event reminders and optional daily screen-time alerts |
 | `SCHEDULE_EXACT_ALARM` | Fires Calendar Remember alerts reliably at the user's chosen time |
 | `RECEIVE_BOOT_COMPLETED` | Re-schedules active Remember notifications after device reboot |
-| `VIBRATE` | Provides tactile haptic feedback across keypad and compass/level alignment |
+| `VIBRATE` | Provides tactile haptic feedback across keypad, compass/level, and EMF alerts |
 
 ---
 
