@@ -186,8 +186,8 @@ fun StorageScreen(onOpenDrawer: () -> Unit) {
             )
         }
     ) { innerPadding ->
-        val data = summary
-        if (loading || data == null) {
+        val currentSummary = summary
+        if (loading || currentSummary == null) {
             Box(
                 modifier = Modifier
                     .fillMaxSize()
@@ -197,6 +197,7 @@ fun StorageScreen(onOpenDrawer: () -> Unit) {
                 CircularProgressIndicator()
             }
         } else {
+            val data: StorageOverviewSummary = currentSummary
             val topApps = remember(data.apps, appSort, userAppsOnly) {
                 data.apps
                     .filter { !userAppsOnly || !it.isSystemApp }
@@ -477,9 +478,10 @@ fun StorageScreen(onOpenDrawer: () -> Unit) {
                                     haptics.tap()
                                     runCatching {
                                         context.startActivity(
-                                            Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS).apply {
-                                                data = Uri.fromParts("package", app.packageName, null)
-                                            }
+                                            Intent(
+                                                Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                                                Uri.fromParts("package", app.packageName, null)
+                                            )
                                         )
                                     }
                                 }
