@@ -60,6 +60,7 @@ import com.calnutility.app.features.linkrouter.LinkRouterScreen
 import com.calnutility.app.features.privacy.PermissionDashboardScreen
 import com.calnutility.app.features.screentime.ScreenTimeScreen
 import com.calnutility.app.features.sensors.CompassAndLevelScreen
+import com.calnutility.app.features.sensors.SensorHubScreen
 import com.calnutility.app.features.settings.SettingsScreen
 import com.calnutility.app.features.stats.SystemStatsScreen
 import com.calnutility.app.features.storage.StorageScreen
@@ -235,6 +236,12 @@ private fun CalnUtilityRoot(
             }
             composable(AppDestination.STORAGE.route) {
                 StorageScreen(onOpenDrawer = ::openDrawer)
+            }
+            composable(AppDestination.SENSOR_HUB.route) {
+                SensorHubScreen(
+                    keepScreenOn = settings.keepScreenOnSensors,
+                    onOpenDrawer = ::openDrawer
+                )
             }
             composable(AppDestination.PERMISSIONS.route) {
                 PermissionDashboardScreen(onOpenDrawer = ::openDrawer)

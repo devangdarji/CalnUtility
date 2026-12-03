@@ -10,6 +10,7 @@ import androidx.compose.material.icons.filled.FolderOpen
 import androidx.compose.material.icons.filled.Link
 import androidx.compose.material.icons.filled.Memory
 import androidx.compose.material.icons.filled.Security
+import androidx.compose.material.icons.filled.Sensors
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.SwapHoriz
 import androidx.compose.material.icons.filled.Timer
@@ -37,6 +38,7 @@ enum class AppDestination(
     CALENDAR("calendar", "Calendar n Events", "Holidays & Notes", Icons.Default.CalendarMonth, AppSection.UTILITIES),
     STORAGE("storage", "Storage & Files", "Breakdown & Files", Icons.Default.FolderOpen, AppSection.UTILITIES),
     LINK_ROUTER("link_router", "Open Link With", "Share & Clean", Icons.Default.Link, AppSection.UTILITIES),
+    SENSOR_HUB("sensor_hub", "Sensor Hub", "dB, Lux, EMF & GPS", Icons.Default.Sensors, AppSection.UTILITIES),
 
     PERMISSIONS("permissions", "Privacy & Apps", "Perms & Info", Icons.Default.Security, AppSection.PRIVACY),
     SCREEN_TIME("screen_time", "Screen Time", "Usage & Limits", Icons.Default.Timer, AppSection.PRIVACY),
