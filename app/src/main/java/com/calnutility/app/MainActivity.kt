@@ -292,6 +292,10 @@ private fun CalnUtilityRoot(
             composable(AppDestination.SENSOR_HUB.route) {
                 SensorHubScreen(
                     keepScreenOn = settings.keepScreenOnSensors,
+                    initialMicCalibrationDb = settings.micCalibrationDb,
+                    onMicCalibrationChange = { db ->
+                        scope.launch { preferences.setMicCalibrationDb(db) }
+                    },
                     onOpenDrawer = ::openDrawer
                 )
             }

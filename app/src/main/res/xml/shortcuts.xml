@@ -55,17 +55,4 @@
             android:targetPackage="com.calnutility.app" />
     </shortcut>
 
-    <shortcut
-        android:enabled="true"
-        android:icon="@drawable/ic_shortcut_sensors"
-        android:shortcutId="sensor_hub"
-        android:shortcutLongLabel="@string/shortcut_sensors_long"
-        android:shortcutShortLabel="@string/shortcut_sensors_short">
-        <intent
-            android:action="android.intent.action.VIEW"
-            android:data="calnutility://shortcut/sensor_hub"
-            android:targetClass="com.calnutility.app.MainActivity"
-            android:targetPackage="com.calnutility.app" />
-    </shortcut>
-
 </shortcuts>

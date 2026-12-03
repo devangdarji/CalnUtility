@@ -109,6 +109,8 @@ import kotlin.math.sqrt
 @Composable
 fun SensorHubScreen(
     keepScreenOn: Boolean,
+    initialMicCalibrationDb: Float = 0f,
+    onMicCalibrationChange: (Float) -> Unit = {},
     onOpenDrawer: () -> Unit
 ) {
     val context = LocalContext.current
@@ -120,7 +122,11 @@ fun SensorHubScreen(
 
     var isLive by rememberSaveable { mutableStateOf(true) }
     var resetCounter by rememberSaveable { mutableIntStateOf(0) }
-    var micCalibrationDb by rememberSaveable { mutableFloatStateOf(0f) }
+    var micCalibrationDb by rememberSaveable { mutableFloatStateOf(initialMicCalibrationDb) }
+
+    LaunchedEffect(initialMicCalibrationDb) {
+        micCalibrationDb = initialMicCalibrationDb
+    }
 
     var audioPermGranted by remember { mutableStateOf(hasAudioPermission(context)) }
     var locationPermGranted by remember { mutableStateOf(hasLocationPermission(context)) }
@@ -242,6 +248,11 @@ fun SensorHubScreen(
                     isLive = isLive,
                     calibrationOffsetDb = micCalibrationDb,
                     onCalibrationChange = { micCalibrationDb = it },
+                    onCalibrationCommit = { onMicCalibrationChange(micCalibrationDb) },
+                    onResetCalibration = {
+                        micCalibrationDb = 0f
+                        onMicCalibrationChange(0f)
+                    },
                     onRequestPermission = {
                         haptics.tap()
                         audioPermLauncher.launch(Manifest.permission.RECORD_AUDIO)
@@ -277,6 +288,8 @@ private fun SoundMeterContent(
     isLive: Boolean,
     calibrationOffsetDb: Float,
     onCalibrationChange: (Float) -> Unit,
+    onCalibrationCommit: () -> Unit,
+    onResetCalibration: () -> Unit,
     onRequestPermission: () -> Unit
 ) {
     LazyColumn(
@@ -403,6 +416,7 @@ private fun SoundMeterContent(
                     Slider(
                         value = calibrationOffsetDb,
                         onValueChange = { onCalibrationChange((it * 2f).roundToInt() / 2f) },
+                        onValueChangeFinished = onCalibrationCommit,
                         valueRange = -20f..20f
                     )
                     Row(
@@ -411,7 +425,7 @@ private fun SoundMeterContent(
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Text("-20 dB", style = MaterialTheme.typography.labelSmall)
-                        TextButton(onClick = { onCalibrationChange(0f) }) {
+                        TextButton(onClick = onResetCalibration) {
                             Text("Reset 0.0 dB")
                         }
                         Text("+20 dB", style = MaterialTheme.typography.labelSmall)
@@ -815,9 +829,11 @@ private fun GnssMonitorContent(
                             "Accuracy",
                             state.accuracyMeters?.let { String.format(Locale.US, "±%.1f m", it) } ?: "—"
                         )
+                        val altValue = state.mslAltitudeMeters ?: state.altitudeMeters
+                        val altLabel = if (state.mslAltitudeMeters != null) "Altitude (MSL)" else "Altitude (WGS84)"
                         MetricPair(
-                            "Altitude",
-                            state.altitudeMeters?.let { String.format(Locale.US, "%.1f m", it) } ?: "—"
+                            altLabel,
+                            altValue?.let { String.format(Locale.US, "%.1f m", it) } ?: "—"
                         )
                         MetricPair(
                             "Speed",

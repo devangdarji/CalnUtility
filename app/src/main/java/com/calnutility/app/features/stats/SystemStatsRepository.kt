@@ -212,13 +212,7 @@ class SystemStatsSampler {
         val tempTenths = batIntent?.getIntExtra(BatteryManager.EXTRA_TEMPERATURE, 0) ?: 0
         val batTempC = tempTenths / 10f
         val rawVoltage = batIntent?.getIntExtra(BatteryManager.EXTRA_VOLTAGE, 0) ?: 0
-        // Some OEMs (e.g., Realme/Oppo) report EXTRA_VOLTAGE in Volts (e.g. 4) or deci-Volts instead of mV
-        val voltageMv = when {
-            rawVoltage in 1..15 -> rawVoltage * 1000
-            rawVoltage in 16..200 -> rawVoltage * 100
-            rawVoltage > 100_000 -> rawVoltage / 1000
-            else -> rawVoltage
-        }
+        val voltageMv = StatsFormatters.normalizeBatteryVoltageMv(rawVoltage)
 
         val statusInt = batIntent?.getIntExtra(BatteryManager.EXTRA_STATUS, BatteryManager.BATTERY_STATUS_UNKNOWN)
         val statusLabel = when (statusInt) {
@@ -400,6 +394,14 @@ object StatsFormatters {
             b >= kb -> String.format(Locale.US, "%.1f KB/s", b / kb)
             else -> "${bytesPerSec.coerceAtLeast(0L)} B/s"
         }
+    }
+
+    /** Normalizes OEM EXTRA_VOLTAGE anomalies (Volts, deci-Volts, or µV) into millivolts. */
+    fun normalizeBatteryVoltageMv(rawVoltage: Int): Int = when {
+        rawVoltage in 1..15 -> rawVoltage * 1000
+        rawVoltage in 16..200 -> rawVoltage * 100
+        rawVoltage > 100_000 -> rawVoltage / 1000
+        else -> rawVoltage
     }
 
     fun formatUptime(ms: Long): String {

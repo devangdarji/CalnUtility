@@ -8,6 +8,7 @@ import android.location.GnssStatus
 import android.location.Location
 import android.location.LocationListener
 import android.location.LocationManager
+import android.location.OnNmeaMessageListener
 import android.os.Build
 import android.os.Bundle
 import android.os.Handler
@@ -55,6 +56,7 @@ data class GnssMonitorState(
     val latitude: Double? = null,
     val longitude: Double? = null,
     val altitudeMeters: Double? = null,
+    val mslAltitudeMeters: Double? = null,
     val accuracyMeters: Float? = null,
     val speedMps: Float? = null,
     val bearingDeg: Float? = null,
@@ -93,6 +95,37 @@ private fun classifyBand(constellation: GnssConstellation, freqHz: Float): Strin
         mhz in 1555f..1615f -> "L1/E1"
         else -> String.format(java.util.Locale.US, "%.0f MHz", mhz)
     }
+}
+
+/**
+ * Extracts Mean Sea Level (orthometric) altitude in meters from NMEA 0183 GGA
+ * sentences ($GPGGA, $GNGGA, etc.) with checksum verification and fix-quality > 0.
+ */
+internal fun parseGgaMslAltitude(sentence: String): Double? {
+    val trimmed = sentence.trim()
+    if (!trimmed.startsWith("$")) return null
+    val starIdx = trimmed.indexOf('*')
+    val body = if (starIdx > 1) {
+        val hexChecksum = trimmed.substring(starIdx + 1).trim()
+        val expected = hexChecksum.take(2).toIntOrNull(16) ?: return null
+        val payload = trimmed.substring(1, starIdx)
+        var xor = 0
+        for (ch in payload) {
+            xor = xor xor ch.code
+        }
+        if (xor != expected) return null
+        payload
+    } else {
+        trimmed.substring(1)
+    }
+
+    val parts = body.split(',')
+    if (parts.size < 11) return null
+    if (!parts[0].endsWith("GGA")) return null
+    val fixQuality = parts[6].toIntOrNull() ?: return null
+    if (fixQuality <= 0) return null
+    if (!parts[10].equals("M", ignoreCase = true)) return null
+    return parts[9].toDoubleOrNull()
 }
 
 /**
@@ -237,6 +270,12 @@ fun rememberGnssMonitorState(
             override fun onStatusChanged(provider: String?, status: Int, extras: Bundle?) {}
         }
 
+        val nmeaListener = OnNmeaMessageListener { message, _ ->
+            parseGgaMslAltitude(message)?.let { msl ->
+                state.value = state.value.copy(mslAltitudeMeters = msl)
+            }
+        }
+
         fun register() {
             if (isRegistered) return
             val hasGps = runCatching {
@@ -268,10 +307,19 @@ fun rememberGnssMonitorState(
                         ContextCompat.getMainExecutor(context),
                         gnssCallback
                     )
+                    locationManager.addNmeaListener(
+                        ContextCompat.getMainExecutor(context),
+                        nmeaListener
+                    )
                 } else {
                     @Suppress("DEPRECATION")
                     locationManager.registerGnssStatusCallback(
                         gnssCallback,
+                        Handler(Looper.getMainLooper())
+                    )
+                    @Suppress("DEPRECATION")
+                    locationManager.addNmeaListener(
+                        nmeaListener,
                         Handler(Looper.getMainLooper())
                     )
                 }
@@ -294,6 +342,7 @@ fun rememberGnssMonitorState(
             if (!isRegistered) return
             runCatching { locationManager.removeUpdates(locationListener) }
             runCatching { locationManager.unregisterGnssStatusCallback(gnssCallback) }
+            runCatching { locationManager.removeNmeaListener(nmeaListener) }
             isRegistered = false
             state.value = state.value.copy(isTracking = false)
         }

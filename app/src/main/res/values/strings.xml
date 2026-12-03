@@ -10,6 +10,4 @@
     <string name="shortcut_calendar_long">Calendar &amp; Events</string>
     <string name="shortcut_compass_short">Compass</string>
     <string name="shortcut_compass_long">Compass &amp; Level</string>
-    <string name="shortcut_sensors_short">Sensors</string>
-    <string name="shortcut_sensors_long">Sensor Hub</string>
 </resources>

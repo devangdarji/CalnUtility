@@ -321,13 +321,18 @@ fun SettingsScreen(
                 ActivityResultContracts.OpenDocument()
             ) { uri ->
                 if (uri != null) {
-                    val text = runCatching {
-                        context.contentResolver.openInputStream(uri)?.bufferedReader()?.use { it.readText() }
-                    }.getOrNull()
-                    if (text != null) {
-                        importInput = text
-                    } else {
-                        Toast.makeText(context, "Could not read selected file", Toast.LENGTH_SHORT).show()
+                    scope.launch {
+                        BackupManager.readBackupFileSafely(context, uri)
+                            .onSuccess { text ->
+                                importInput = text
+                            }
+                            .onFailure { err ->
+                                Toast.makeText(
+                                    context,
+                                    err.message ?: "Unsupported or unreadable backup file",
+                                    Toast.LENGTH_LONG
+                                ).show()
+                            }
                     }
                 }
             }
@@ -454,11 +459,11 @@ fun SettingsScreen(
                             OutlinedButton(
                                 onClick = {
                                     haptics.tap()
-                                    openBackupLauncher.launch(arrayOf("application/json", "text/plain", "*/*"))
+                                    openBackupLauncher.launch(arrayOf("application/json", "text/plain"))
                                 },
                                 modifier = Modifier.fillMaxWidth()
                             ) {
-                                Text("Choose Backup File")
+                                Text("Choose .json / .txt Backup File")
                             }
                         }
                     },
