@@ -309,7 +309,7 @@ fun rememberSoundMeterState(
                             smoothedSqNorm + alpha * (framePower - smoothedSqNorm)
                         }
 
-                        val fastDbA = (10.0 * log10(smoothedSqNorm.coerceAtLeast(1e-12)).toFloat() +
+                        val fastDbA = ((10.0 * log10(smoothedSqNorm.coerceAtLeast(1e-12))).toFloat() +
                             DEFAULT_MIC_SPL_REF_DB + calibrationOffsetDb).coerceIn(15f, 130f)
 
                         minVal = minVal?.let { minOf(it, fastDbA) } ?: fastDbA

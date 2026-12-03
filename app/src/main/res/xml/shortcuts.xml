@@ -1,0 +1,71 @@
+<?xml version="1.0" encoding="utf-8"?>
+<shortcuts xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:tools="http://schemas.android.com/tools"
+    tools:targetApi="n_mr1">
+
+    <shortcut
+        android:enabled="true"
+        android:icon="@drawable/ic_shortcut_storage"
+        android:shortcutId="storage"
+        android:shortcutLongLabel="@string/shortcut_storage_long"
+        android:shortcutShortLabel="@string/shortcut_storage_short">
+        <intent
+            android:action="android.intent.action.VIEW"
+            android:data="calnutility://shortcut/storage"
+            android:targetClass="com.calnutility.app.MainActivity"
+            android:targetPackage="com.calnutility.app" />
+    </shortcut>
+
+    <shortcut
+        android:enabled="true"
+        android:icon="@drawable/ic_shortcut_link"
+        android:shortcutId="link_router"
+        android:shortcutLongLabel="@string/shortcut_link_long"
+        android:shortcutShortLabel="@string/shortcut_link_short">
+        <intent
+            android:action="android.intent.action.VIEW"
+            android:data="calnutility://shortcut/link_router"
+            android:targetClass="com.calnutility.app.MainActivity"
+            android:targetPackage="com.calnutility.app" />
+    </shortcut>
+
+    <shortcut
+        android:enabled="true"
+        android:icon="@drawable/ic_shortcut_calendar"
+        android:shortcutId="calendar"
+        android:shortcutLongLabel="@string/shortcut_calendar_long"
+        android:shortcutShortLabel="@string/shortcut_calendar_short">
+        <intent
+            android:action="android.intent.action.VIEW"
+            android:data="calnutility://shortcut/calendar"
+            android:targetClass="com.calnutility.app.MainActivity"
+            android:targetPackage="com.calnutility.app" />
+    </shortcut>
+
+    <shortcut
+        android:enabled="true"
+        android:icon="@drawable/ic_shortcut_compass"
+        android:shortcutId="compass_level"
+        android:shortcutLongLabel="@string/shortcut_compass_long"
+        android:shortcutShortLabel="@string/shortcut_compass_short">
+        <intent
+            android:action="android.intent.action.VIEW"
+            android:data="calnutility://shortcut/compass_level"
+            android:targetClass="com.calnutility.app.MainActivity"
+            android:targetPackage="com.calnutility.app" />
+    </shortcut>
+
+    <shortcut
+        android:enabled="true"
+        android:icon="@drawable/ic_shortcut_sensors"
+        android:shortcutId="sensor_hub"
+        android:shortcutLongLabel="@string/shortcut_sensors_long"
+        android:shortcutShortLabel="@string/shortcut_sensors_short">
+        <intent
+            android:action="android.intent.action.VIEW"
+            android:data="calnutility://shortcut/sensor_hub"
+            android:targetClass="com.calnutility.app.MainActivity"
+            android:targetPackage="com.calnutility.app" />
+    </shortcut>
+
+</shortcuts>

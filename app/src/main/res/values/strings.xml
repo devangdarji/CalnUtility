@@ -2,4 +2,14 @@
 <resources>
     <string name="app_name">CalnUtility</string>
     <string name="open_link_with_label">Open Link With…</string>
+    <string name="shortcut_storage_short">Storage</string>
+    <string name="shortcut_storage_long">Storage &amp; Files</string>
+    <string name="shortcut_link_short">Open Link</string>
+    <string name="shortcut_link_long">Open Link With</string>
+    <string name="shortcut_calendar_short">Calendar</string>
+    <string name="shortcut_calendar_long">Calendar &amp; Events</string>
+    <string name="shortcut_compass_short">Compass</string>
+    <string name="shortcut_compass_long">Compass &amp; Level</string>
+    <string name="shortcut_sensors_short">Sensors</string>
+    <string name="shortcut_sensors_long">Sensor Hub</string>
 </resources>
