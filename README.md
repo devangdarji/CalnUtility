@@ -54,7 +54,12 @@ An all-in-one, offline-first Android utility suite built with **Kotlin**, **Jetp
 - **Zero-Background Foreground Polling**: Samples live system metrics only while actively viewed (configurable `1s / 2s / 5s` or Pause), with 0% background battery drain.
 - **Vital Telemetry + Rolling Sparkline Graphs**: Live **Memory (RAM)**, **Download / Upload Network Speed & Wi-Fi/Cellular link details**, **Per-Core CPU Clock Frequencies** (when permitted by device kernel/SELinux), **Battery Temp / Current / Watts / Thermal Status**, **Internal Storage**, **System Uptime / Deep Sleep**, and **Display Refresh Rate**.
 
-### 11. Themes & Personalization
+### 11. Storage & Native File Manager Shortcuts
+- **Category Breakdown & Visual Bar**: Splits used storage across **Apps & Data**, **Clearable App Cache**, **Videos**, **Photos & Images**, **Audio & Music**, **Docs / Downloads / `Android/data`**, and **Android OS & System**, plus file-system block size and health badge.
+- **Top Storage & Cache Hogs**: Lists highest-consuming apps and caches with tap-to-open **App Info**.
+- **Native AOSP & OEM File Shortcuts**: Compact header `Files ↗` pill and bottom shortcuts to launch Android's native AOSP `DocumentsUI` file manager (with `Android/data` & OBB access), detected OEM file managers (ColorOS / OxygenOS / Xiaomi / Samsung / Files by Google), and OS Storage Settings.
+
+### 12. Themes & Personalization
 - **Light, Dark, AMOLED Black & System Theme Modes**
 - **6 Curated Accent Palettes** + Android 12+ Material You Dynamic Color toggle
 - Global Haptic Feedback, Sensor Alignment Sound, Keep Screen On (Sensors), Calculator Button Shape, Settings & Notes JSON Backup/Restore, and About App card.
@@ -93,7 +98,8 @@ calnutility/
 │       │   │   │   ├── screentime/{ScreenTimeMonitorWorker,ScreenTimeRepository,ScreenTimeScreen}.kt
 │       │   │   │   ├── sensors/{CompassAndLevelScreen,OrientationSensorManager}.kt
 │       │   │   │   ├── settings/SettingsScreen.kt
-│       │   │   │   └── stats/{SystemStatsRepository,SystemStatsScreen}.kt
+│       │   │   │   ├── stats/{SystemStatsRepository,SystemStatsScreen}.kt
+│   │   │   │   │   └── storage/{StorageRepository,StorageScreen}.kt
 │       │   │   └── navigation/AppDestination.kt
 │       │   └── res/
 │       └── test/java/com/calnutility/app/ExpressionEvaluatorTest.kt

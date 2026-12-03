@@ -6,6 +6,7 @@ import androidx.compose.material.icons.filled.CalendarMonth
 import androidx.compose.material.icons.filled.DataUsage
 import androidx.compose.material.icons.filled.DateRange
 import androidx.compose.material.icons.filled.Explore
+import androidx.compose.material.icons.filled.FolderOpen
 import androidx.compose.material.icons.filled.Link
 import androidx.compose.material.icons.filled.Memory
 import androidx.compose.material.icons.filled.Security
@@ -35,6 +36,7 @@ enum class AppDestination(
     COMPASS_LEVEL("compass_level", "Compass & Level", "Rose & Spirit", Icons.Default.Explore, AppSection.UTILITIES),
     CALENDAR("calendar", "Calendar n Events", "Holidays & Notes", Icons.Default.CalendarMonth, AppSection.UTILITIES),
     LINK_ROUTER("link_router", "Open Link With", "Share & Clean", Icons.Default.Link, AppSection.UTILITIES),
+    STORAGE("storage", "Storage & Files", "Breakdown & Files", Icons.Default.FolderOpen, AppSection.UTILITIES),
 
     PERMISSIONS("permissions", "Privacy & Apps", "Perms & Info", Icons.Default.Security, AppSection.PRIVACY),
     SCREEN_TIME("screen_time", "Screen Time", "Usage & Limits", Icons.Default.Timer, AppSection.PRIVACY),

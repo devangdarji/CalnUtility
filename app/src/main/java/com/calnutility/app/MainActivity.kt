@@ -62,6 +62,7 @@ import com.calnutility.app.features.screentime.ScreenTimeScreen
 import com.calnutility.app.features.sensors.CompassAndLevelScreen
 import com.calnutility.app.features.settings.SettingsScreen
 import com.calnutility.app.features.stats.SystemStatsScreen
+import com.calnutility.app.features.storage.StorageScreen
 import com.calnutility.app.navigation.AppDestination
 import com.calnutility.app.navigation.AppSection
 import kotlinx.coroutines.launch
@@ -231,6 +232,9 @@ private fun CalnUtilityRoot(
                     defaultCleanUrl = settings.stripTrackingParamsByDefault,
                     onOpenDrawer = ::openDrawer
                 )
+            }
+            composable(AppDestination.STORAGE.route) {
+                StorageScreen(onOpenDrawer = ::openDrawer)
             }
             composable(AppDestination.PERMISSIONS.route) {
                 PermissionDashboardScreen(onOpenDrawer = ::openDrawer)
