@@ -1,5 +1,6 @@
 package com.calnutility.app.features.calendar
 
+import android.Manifest
 import android.app.AlarmManager
 import android.app.Notification
 import android.app.NotificationChannel
@@ -8,14 +9,22 @@ import android.app.PendingIntent
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.media.AudioAttributes
 import android.media.RingtoneManager
+import android.net.Uri
 import android.os.Build
 import androidx.core.app.NotificationCompat
+import androidx.core.content.ContextCompat
 import com.calnutility.app.MainActivity
 import com.calnutility.app.R
+import com.calnutility.app.features.screentime.ScreenTimeMonitorWorker
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
 import java.time.LocalDate
 import java.time.LocalDateTime
+import java.time.LocalTime
 import java.time.ZoneId
 
 object ReminderScheduler {
@@ -72,7 +81,7 @@ object ReminderScheduler {
         ensureChannels(context)
 
         val now = LocalDateTime.now()
-        val nextDate = nextOccurrence(item, LocalDate.now())
+        val nextDate = nextOccurrenceDate(item, now) ?: return
         val dayBefore = nextDate.minusDays(1)
 
         // 1. Day before — Morning (9:00 AM)
@@ -129,28 +138,56 @@ object ReminderScheduler {
             .forEach { scheduleForItem(context, it) }
     }
 
-    private fun nextOccurrence(item: RememberItem, fromDate: LocalDate): LocalDate {
+    /**
+     * Computes the next future occurrence date for [item] relative to [now].
+     * For recurring items, advances past today once today's alert time has elapsed
+     * so Receiver rescheduling immediately arms the next cycle.
+     */
+    internal fun nextOccurrenceDate(item: RememberItem, now: LocalDateTime): LocalDate? {
         val start = item.localDate()
-        if (!fromDate.isAfter(start)) return start
-        return when (item.recurrence) {
+        val today = now.toLocalDate()
+        val targetTime = LocalTime.of(item.hour.coerceIn(0, 23), item.minute.coerceIn(0, 59))
+
+        if (item.recurrence == RecurrenceType.NONE) {
+            return if (start.atTime(targetTime).isAfter(now)) start else null
+        }
+
+        var d = when (item.recurrence) {
             RecurrenceType.NONE -> start
-            RecurrenceType.DAILY -> fromDate
+            RecurrenceType.DAILY -> if (start.isAfter(today)) start else today
             RecurrenceType.WEEKLY -> {
-                var d = start
-                while (d.isBefore(fromDate)) d = d.plusWeeks(1)
-                d
+                var c = start
+                while (c.isBefore(today)) c = c.plusWeeks(1)
+                c
             }
             RecurrenceType.MONTHLY -> {
-                var d = start
-                while (d.isBefore(fromDate)) d = d.plusMonths(1)
-                d
+                var c = start
+                while (c.isBefore(today)) c = c.plusMonths(1)
+                c
             }
             RecurrenceType.YEARLY -> {
-                var d = start
-                while (d.isBefore(fromDate)) d = d.plusYears(1)
-                d
+                var c = start
+                while (c.isBefore(today)) c = c.plusYears(1)
+                c
             }
         }
+
+        while (!d.atTime(targetTime).isAfter(now)) {
+            d = when (item.recurrence) {
+                RecurrenceType.DAILY -> d.plusDays(1)
+                RecurrenceType.WEEKLY -> d.plusWeeks(1)
+                RecurrenceType.MONTHLY -> d.plusMonths(1)
+                RecurrenceType.YEARLY -> d.plusYears(1)
+                RecurrenceType.NONE -> return null
+            }
+        }
+        return d
+    }
+
+    fun hasExactAlarmPermission(context: Context): Boolean {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S) return true
+        val am = context.getSystemService(Context.ALARM_SERVICE) as AlarmManager
+        return am.canScheduleExactAlarms()
     }
 
     private fun scheduleAlarm(
@@ -184,6 +221,7 @@ object ReminderScheduler {
         ring: Boolean
     ): PendingIntent {
         val intent = Intent(context, ReminderReceiver::class.java).apply {
+            addFlags(Intent.FLAG_RECEIVER_FOREGROUND)
             putExtra(EXTRA_TITLE, title)
             putExtra(EXTRA_BODY, body)
             putExtra(EXTRA_NOTIF_ID, requestCode)
@@ -209,7 +247,13 @@ object ReminderScheduler {
 
     fun showNotification(context: Context, id: Int, title: String, body: String, ring: Boolean) {
         ensureChannels(context)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+            ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
+        ) {
+            return
+        }
         val openIntent = Intent(context, MainActivity::class.java).apply {
+            data = Uri.parse("calnutility://shortcut/calendar")
             flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
         }
         val pi = PendingIntent.getActivity(
@@ -220,7 +264,7 @@ object ReminderScheduler {
         )
         val channelId = if (ring) CHANNEL_RING else CHANNEL_BANNER
         val builder = NotificationCompat.Builder(context, channelId)
-            .setSmallIcon(R.drawable.ic_launcher_foreground)
+            .setSmallIcon(R.drawable.ic_stat_calnutility)
             .setContentTitle(title)
             .setContentText(body)
             .setStyle(NotificationCompat.BigTextStyle().bigText(body))
@@ -235,7 +279,7 @@ object ReminderScheduler {
         }
 
         val nm = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
-        nm.notify(id, builder.build())
+        runCatching { nm.notify(id, builder.build()) }
     }
 }
 
@@ -252,8 +296,23 @@ class ReminderReceiver : BroadcastReceiver() {
 
 class BootRescheduleReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
-        if (intent.action == Intent.ACTION_BOOT_COMPLETED) {
-            ReminderScheduler.rescheduleAll(context)
+        val action = intent.action ?: return
+        if (action == Intent.ACTION_BOOT_COMPLETED ||
+            action == Intent.ACTION_MY_PACKAGE_REPLACED ||
+            action == Intent.ACTION_TIME_SET ||
+            action == Intent.ACTION_TIMEZONE_CHANGED
+        ) {
+            val pending = goAsync()
+            CoroutineScope(Dispatchers.IO).launch {
+                try {
+                    ReminderScheduler.ensureChannels(context)
+                    ReminderScheduler.rescheduleAll(context)
+                    ScreenTimeMonitorWorker.ensureChannel(context)
+                    ScreenTimeMonitorWorker.rescheduleIfEnabled(context)
+                } finally {
+                    pending.finish()
+                }
+            }
         }
     }
 }

@@ -1,5 +1,8 @@
 package com.calnutility.app
 
+import com.calnutility.app.features.calendar.RecurrenceType
+import com.calnutility.app.features.calendar.RememberItem
+import com.calnutility.app.features.calendar.ReminderScheduler
 import com.calnutility.app.features.sensors.classifyEmfLevel
 import com.calnutility.app.features.sensors.classifyLuxLevel
 import com.calnutility.app.features.sensors.classifySoundLevel
@@ -9,6 +12,8 @@ import com.calnutility.app.features.stats.StatsFormatters
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Test
+import java.time.LocalDate
+import java.time.LocalDateTime
 
 class CoreUtilitiesTest {
 
@@ -55,5 +60,35 @@ class CoreUtilitiesTest {
         assertEquals("Direct Sunlight", classifyLuxLevel(18_000f).first)
         assertEquals("Normal Earth Field", classifyEmfLevel(46f, null).first)
         assertEquals("Strong Metal / EMF", classifyEmfLevel(180f, 120f).first)
+    }
+
+    @Test
+    fun reminderScheduler_advancesRecurringOccurrencesAfterTriggerTime() {
+        val dailyItem = RememberItem(
+            title = "Standup",
+            dateIso = "2026-12-22",
+            hour = 9,
+            minute = 0,
+            recurrence = RecurrenceType.DAILY,
+            notifyEnabled = true
+        )
+        assertEquals(
+            LocalDate.of(2026, 12, 22),
+            ReminderScheduler.nextOccurrenceDate(dailyItem, LocalDateTime.of(2026, 12, 22, 8, 59))
+        )
+        // Immediately after firing at 9:00:01, must advance to tomorrow so next alarm is armed!
+        assertEquals(
+            LocalDate.of(2026, 12, 23),
+            ReminderScheduler.nextOccurrenceDate(dailyItem, LocalDateTime.of(2026, 12, 22, 9, 0, 1))
+        )
+
+        val weeklyItem = dailyItem.copy(recurrence = RecurrenceType.WEEKLY)
+        assertEquals(
+            LocalDate.of(2026, 12, 29),
+            ReminderScheduler.nextOccurrenceDate(weeklyItem, LocalDateTime.of(2026, 12, 22, 9, 5))
+        )
+
+        val oneTimeItem = dailyItem.copy(recurrence = RecurrenceType.NONE)
+        assertNull(ReminderScheduler.nextOccurrenceDate(oneTimeItem, LocalDateTime.of(2026, 12, 22, 9, 1)))
     }
 }

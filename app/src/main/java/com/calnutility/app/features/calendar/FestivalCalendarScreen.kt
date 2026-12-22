@@ -1,10 +1,14 @@
 package com.calnutility.app.features.calendar
 
 import android.Manifest
+import android.content.Intent
 import android.content.pm.PackageManager
+import android.net.Uri
 import android.os.Build
+import android.provider.Settings
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.core.app.NotificationManagerCompat
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
@@ -169,10 +173,16 @@ fun FestivalCalendarScreen(
     var showAllRememberSheet by remember { mutableStateOf(false) }
     var showCreateDialog by remember { mutableStateOf(false) }
     var editingItem by remember { mutableStateOf<RememberItem?>(null) }
+    var showExactAlarmPrompt by remember { mutableStateOf(false) }
+    var showNotifBlockedPrompt by remember { mutableStateOf(false) }
 
     val notifPermLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.RequestPermission()
-    ) { }
+    ) { granted ->
+        if (!granted && !NotificationManagerCompat.from(context).areNotificationsEnabled()) {
+            showNotifBlockedPrompt = true
+        }
+    }
 
     fun ensureNotifPermission() {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
@@ -182,7 +192,13 @@ fun FestivalCalendarScreen(
             ) == PackageManager.PERMISSION_GRANTED
             if (!granted) {
                 notifPermLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+                return
             }
+        }
+        if (!NotificationManagerCompat.from(context).areNotificationsEnabled()) {
+            showNotifBlockedPrompt = true
+        } else if (!ReminderScheduler.hasExactAlarmPermission(context)) {
+            showExactAlarmPrompt = true
         }
     }
 
@@ -585,6 +601,56 @@ fun FestivalCalendarScreen(
             onSave = { item ->
                 saveItem(item)
                 showCreateDialog = false
+            }
+        )
+    }
+
+    if (showExactAlarmPrompt && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+        AlertDialog(
+            onDismissRequest = { showExactAlarmPrompt = false },
+            title = { Text("Allow Exact Alarms") },
+            text = {
+                Text("Grant 'Alarms & reminders' permission for CalnUtility so scheduled Remember alerts fire on time instead of being delayed by battery optimization.")
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    showExactAlarmPrompt = false
+                    runCatching {
+                        context.startActivity(
+                            Intent(Settings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM).apply {
+                                data = Uri.parse("package:${context.packageName}")
+                            }
+                        )
+                    }
+                }) { Text("Allow") }
+            },
+            dismissButton = {
+                TextButton(onClick = { showExactAlarmPrompt = false }) { Text("Later") }
+            }
+        )
+    }
+
+    if (showNotifBlockedPrompt) {
+        AlertDialog(
+            onDismissRequest = { showNotifBlockedPrompt = false },
+            title = { Text("Enable Notifications") },
+            text = {
+                Text("Notifications are currently turned off for CalnUtility in system settings. Enable them (and allow background activity in Battery settings on Realme/ColorOS) so alerts can appear.")
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    showNotifBlockedPrompt = false
+                    runCatching {
+                        context.startActivity(
+                            Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).apply {
+                                putExtra(Settings.EXTRA_APP_PACKAGE, context.packageName)
+                            }
+                        )
+                    }
+                }) { Text("Open Settings") }
+            },
+            dismissButton = {
+                TextButton(onClick = { showNotifBlockedPrompt = false }) { Text("Dismiss") }
             }
         )
     }

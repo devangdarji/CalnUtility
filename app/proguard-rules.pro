@@ -1,4 +1,5 @@
 -keepattributes *Annotation*
 -keepclassmembers class * extends kotlinx.serialization.KSerializer { *; }
 -keep,includedescriptorclasses class com.calnutility.app.features.calendar.** { *; }
+-keep,includedescriptorclasses class com.calnutility.app.features.screentime.** { *; }
 -keep,includedescriptorclasses class com.calnutility.app.core.data.** { *; }

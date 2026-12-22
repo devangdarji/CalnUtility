@@ -1,15 +1,19 @@
 package com.calnutility.app.features.screentime
 
+import android.Manifest
 import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.media.AudioAttributes
 import android.media.RingtoneManager
+import android.net.Uri
 import android.os.Build
 import androidx.core.app.NotificationCompat
+import androidx.core.content.ContextCompat
 import androidx.work.Constraints
 import androidx.work.CoroutineWorker
 import androidx.work.ExistingPeriodicWorkPolicy
@@ -84,34 +88,23 @@ class ScreenTimeMonitorWorker(
     }
 
     private fun sendAlert(context: Context, notifId: Int, title: String, body: String) {
-        val channelId = "calnutility_screentime_v2"
-        val nm = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && nm.getNotificationChannel(channelId) == null) {
-            val ringUri = RingtoneManager.getDefaultUri(RingtoneManager.TYPE_NOTIFICATION)
-            val attrs = AudioAttributes.Builder()
-                .setUsage(AudioAttributes.USAGE_NOTIFICATION)
-                .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
-                .build()
-            nm.createNotificationChannel(
-                NotificationChannel(
-                    channelId,
-                    "Screen Time Limit Alerts",
-                    NotificationManager.IMPORTANCE_HIGH
-                ).apply {
-                    enableVibration(true)
-                    setSound(ringUri, attrs)
-                    lockscreenVisibility = Notification.VISIBILITY_PUBLIC
-                }
-            )
+        ensureChannel(context)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+            ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
+        ) {
+            return
         }
         val pi = PendingIntent.getActivity(
             context,
             notifId,
-            Intent(context, MainActivity::class.java),
+            Intent(context, MainActivity::class.java).apply {
+                data = Uri.parse("calnutility://shortcut/screen_time")
+                flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
+            },
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
-        val notif = NotificationCompat.Builder(context, channelId)
-            .setSmallIcon(R.drawable.ic_launcher_foreground)
+        val notif = NotificationCompat.Builder(context, CHANNEL_ID)
+            .setSmallIcon(R.drawable.ic_stat_calnutility)
             .setContentTitle(title)
             .setContentText(body)
             .setStyle(NotificationCompat.BigTextStyle().bigText(body))
@@ -120,19 +113,44 @@ class ScreenTimeMonitorWorker(
             .setAutoCancel(true)
             .setContentIntent(pi)
             .build()
-        nm.notify(notifId, notif)
+        val nm = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+        runCatching { nm.notify(notifId, notif) }
     }
 
     companion object {
         private const val WORK_NAME = "calnutility_screentime_monitor"
+        private const val CHANNEL_ID = "calnutility_screentime_v2"
+
+        fun ensureChannel(context: Context) {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                val nm = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+                if (nm.getNotificationChannel(CHANNEL_ID) == null) {
+                    val ringUri = RingtoneManager.getDefaultUri(RingtoneManager.TYPE_NOTIFICATION)
+                    val attrs = AudioAttributes.Builder()
+                        .setUsage(AudioAttributes.USAGE_NOTIFICATION)
+                        .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
+                        .build()
+                    nm.createNotificationChannel(
+                        NotificationChannel(
+                            CHANNEL_ID,
+                            "Screen Time Limit Alerts",
+                            NotificationManager.IMPORTANCE_HIGH
+                        ).apply {
+                            enableVibration(true)
+                            setSound(ringUri, attrs)
+                            lockscreenVisibility = Notification.VISIBILITY_PUBLIC
+                        }
+                    )
+                }
+            }
+        }
 
         fun schedule(context: Context, runImmediate: Boolean = true) {
+            ensureChannel(context)
             val wm = WorkManager.getInstance(context)
-            val constraints = Constraints.Builder()
-                .setRequiresBatteryNotLow(true)
-                .build()
+            // Avoid battery-not-low restriction so Battery Saver never suppresses limit alerts
             val periodic = PeriodicWorkRequestBuilder<ScreenTimeMonitorWorker>(15, TimeUnit.MINUTES)
-                .setConstraints(constraints)
+                .setConstraints(Constraints.NONE)
                 .build()
             wm.enqueueUniquePeriodicWork(
                 WORK_NAME,
@@ -141,6 +159,20 @@ class ScreenTimeMonitorWorker(
             )
             if (runImmediate) {
                 wm.enqueue(OneTimeWorkRequestBuilder<ScreenTimeMonitorWorker>().build())
+            }
+        }
+
+        suspend fun rescheduleIfEnabled(context: Context) {
+            if (!PermissionDashboardRepository.hasUsageAccess(context)) {
+                cancel(context)
+                return
+            }
+            val prefs = (context.applicationContext as CalnUtilityApp).preferences
+            val settings = prefs.settingsFlow.first()
+            if (settings.screenTimeAlertsEnabled) {
+                schedule(context, runImmediate = false)
+            } else {
+                cancel(context)
             }
         }
 
