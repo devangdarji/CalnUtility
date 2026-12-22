@@ -382,27 +382,51 @@ private fun DateSelectorField(
     var parseError by remember { mutableStateOf(false) }
 
     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        val today = LocalDate.now()
         Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically
         ) {
-            Text(label, style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary)
-            FilterChip(
-                selected = typeMode,
-                onClick = {
-                    haptics.tap()
-                    typeMode = !typeMode
-                },
-                leadingIcon = {
-                    Icon(
-                        if (typeMode) Icons.Default.CalendarMonth else Icons.Default.Edit,
-                        contentDescription = null,
-                        modifier = Modifier.size(16.dp)
-                    )
-                },
-                label = { Text(if (typeMode) "Use Picker" else "Type Date") }
+            Text(
+                text = label,
+                style = MaterialTheme.typography.labelLarge,
+                color = MaterialTheme.colorScheme.primary,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier
+                    .weight(1f)
+                    .padding(end = 8.dp)
             )
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                FilterChip(
+                    selected = date == today,
+                    onClick = {
+                        haptics.tap()
+                        parseError = false
+                        onDateSelected(today)
+                    },
+                    label = { Text("Today", maxLines = 1, softWrap = false) }
+                )
+                FilterChip(
+                    selected = typeMode,
+                    onClick = {
+                        haptics.tap()
+                        typeMode = !typeMode
+                    },
+                    leadingIcon = {
+                        Icon(
+                            if (typeMode) Icons.Default.CalendarMonth else Icons.Default.Edit,
+                            contentDescription = null,
+                            modifier = Modifier.size(16.dp)
+                        )
+                    },
+                    label = { Text(if (typeMode) "Picker" else "Type", maxLines = 1, softWrap = false) }
+                )
+            }
         }
 
         if (typeMode) {
@@ -679,6 +703,12 @@ private fun StepByStepDateDialog(
         },
         confirmButton = {
             TextButton(onClick = onDismiss) { Text("Close") }
+        },
+        dismissButton = {
+            TextButton(onClick = {
+                haptics.heavyTick()
+                onConfirm(LocalDate.now())
+            }) { Text("Today") }
         }
     )
 }
